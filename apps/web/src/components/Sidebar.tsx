@@ -87,7 +87,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { type AnyRouter, useRouter } from "@tanstack/react-router";
+import { type AnyRouter, useLocation, useRouter } from "@tanstack/react-router";
 
 import {
   isAtomCommandInterrupted,
@@ -265,6 +265,16 @@ import {
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import {
+  CompanyOsSidebarTabs,
+  useCompanyOsPortfolioSummary,
+} from "./companyos/CompanyOsSidebarTabs";
+import { CompanyOsSidebarPanel } from "./companyos/CompanyOsSidebarPanel";
+import {
+  COMPANYOS_SIDEBAR_TAB_STORAGE_KEY,
+  isCompanyOsProject,
+  type SidebarModeTab,
+} from "./companyos/companyOsSidebarUtils";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
 import {
@@ -1154,12 +1164,52 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ),
           ),
         );
+  const currentPathname = useLocation({ select: (location) => location.pathname });
+  const {
+    portfolio: companyOsPortfolio,
+    companyWorkspacePaths,
+    alertCount: companyOsAlertCount,
+    botCount: companyOsBotCount,
+  } = useCompanyOsPortfolioSummary();
+  const [sidebarModeTab, setSidebarModeTab] = useState<SidebarModeTab>(() => {
+    try {
+      return window.localStorage.getItem(COMPANYOS_SIDEBAR_TAB_STORAGE_KEY) === "bots"
+        ? "bots"
+        : "chats";
+    } catch {
+      return "chats";
+    }
+  });
+  const effectiveSidebarModeTab: SidebarModeTab =
+    currentPathname === "/companyos" ? "bots" : sidebarModeTab;
+  const handleSelectSidebarModeTab = (nextTab: SidebarModeTab) => {
+    setSidebarModeTab(nextTab);
+    try {
+      window.localStorage.setItem(COMPANYOS_SIDEBAR_TAB_STORAGE_KEY, nextTab);
+    } catch {
+      // Ignore storage errors.
+    }
+    if (nextTab === "chats" && currentPathname === "/companyos") {
+      void router.navigate({ to: "/" });
+    }
+  };
+  const companyOsProjectKeys = new Set(
+    projects
+      .filter((project) => isCompanyOsProject(project, companyWorkspacePaths))
+      .map((project) => `${project.environmentId}:${project.id}`),
+  );
   const threads = useQuietThreadShells();
+  const nonCompanyOsThreads =
+    companyOsProjectKeys.size === 0
+      ? threads
+      : threads.filter(
+          (thread) => !companyOsProjectKeys.has(`${thread.environmentId}:${thread.projectId}`),
+        );
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
-      ? threads
-      : threads.map((thread) =>
+      ? nonCompanyOsThreads
+      : nonCompanyOsThreads.map((thread) =>
           promotingDraftThreadKeys.includes(threadShellKey(thread))
             ? asLaunchingThread(thread)
             : thread,
@@ -3139,9 +3189,40 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+  if (effectiveSidebarModeTab === "bots") {
+    return (
+      <SidebarFolderDrop>
+        <SidebarChromeHeader isElectron={isElectron} />
+        <CompanyOsSidebarTabs
+          activeTab={effectiveSidebarModeTab}
+          onSelectTab={handleSelectSidebarModeTab}
+          botAlertCount={companyOsAlertCount}
+          botCount={companyOsBotCount}
+        />
+        <CompanyOsSidebarPanel
+          portfolio={companyOsPortfolio}
+          projects={projects}
+          threads={threads}
+          activeThreadKey={routeThreadKey}
+          onSelectThread={navigateToThread}
+          onNewThread={handleNewThread}
+          onCloseMobile={() => {
+            if (isMobile) setOpenMobile(false);
+          }}
+        />
+        <SidebarChromeFooter />
+      </SidebarFolderDrop>
+    );
+  }
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
+      <CompanyOsSidebarTabs
+        activeTab={effectiveSidebarModeTab}
+        onSelectTab={handleSelectSidebarModeTab}
+        botAlertCount={companyOsAlertCount}
+        botCount={companyOsBotCount}
+      />
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"

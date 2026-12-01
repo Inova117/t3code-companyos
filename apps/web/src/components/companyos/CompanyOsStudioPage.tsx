@@ -24,6 +24,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { CompanyOsBotEditor } from "./CompanyOsBotEditor";
+import { notifyCompanyOsUpdated } from "./companyOsSidebarUtils";
 import {
   companyOsApi,
   type CompanyOsBotInspection,
@@ -47,11 +48,37 @@ function milestoneVariant(status: string) {
   return "error" as const;
 }
 
-export function CompanyOsStudioPage({ embedded = false }: { embedded?: boolean }) {
+function parseStudioTab(raw: string | undefined): StudioTab | null {
+  if (
+    raw === "bots" ||
+    raw === "milestones" ||
+    raw === "approvals" ||
+    raw === "memory" ||
+    raw === "warroom" ||
+    raw === "guardrails"
+  ) {
+    return raw;
+  }
+  return null;
+}
+
+export function CompanyOsStudioPage({
+  embedded = false,
+  initialCompany,
+  initialTab,
+  initialBot,
+  initialAction,
+}: {
+  embedded?: boolean;
+  initialCompany?: string | undefined;
+  initialTab?: string | undefined;
+  initialBot?: string | undefined;
+  initialAction?: string | undefined;
+}) {
   const [portfolio, setPortfolio] = useState<CompanyOsPortfolio | null>(null);
-  const [selectedCompany, setSelectedCompany] = useState<string | null>(null);
+  const [selectedCompany, setSelectedCompany] = useState<string | null>(initialCompany ?? null);
   const [overview, setOverview] = useState<CompanyOsOverview | null>(null);
-  const [activeTab, setActiveTab] = useState<StudioTab>("bots");
+  const [activeTab, setActiveTab] = useState<StudioTab>(parseStudioTab(initialTab) ?? "bots");
   const [selectedBot, setSelectedBot] = useState<CompanyOsBotInspection | null>(null);
   const [memories, setMemories] = useState<CompanyOsMemoryEntry[]>([]);
   const [memQuery, setMemQuery] = useState("");
@@ -113,6 +140,7 @@ export function CompanyOsStudioPage({ embedded = false }: { embedded?: boolean }
     try {
       const port = await companyOsApi.getPortfolio();
       setPortfolio(port);
+      notifyCompanyOsUpdated();
       const nextSlug =
         preferredCompany ?? selectedCompany ?? port.companies[0]?.company.slug ?? null;
       setSelectedCompany(nextSlug);
@@ -130,24 +158,44 @@ export function CompanyOsStudioPage({ embedded = false }: { embedded?: boolean }
     }
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- initial fetch from CompanyOS SQLite API on mount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs Studio data and active view with sidebar navigation query params
   useEffect(() => {
     let cancelled = false;
+
     void (async () => {
       try {
         const port = await companyOsApi.getPortfolio();
         if (cancelled) return;
+        const parsedTab = parseStudioTab(initialTab);
+        if (parsedTab) {
+          setActiveTab(parsedTab);
+        }
+        if (initialAction === "new-company") {
+          setShowNewCompany(true);
+        } else if (initialAction === "hire") {
+          setActiveTab("bots");
+          setShowHireBot(true);
+        }
         setPortfolio(port);
-        const firstSlug = port.companies[0]?.company.slug ?? null;
-        setSelectedCompany(firstSlug);
-        if (firstSlug) {
-          const [ov, mem] = await Promise.all([
-            companyOsApi.getOverview(firstSlug),
-            companyOsApi.listMemory(firstSlug),
+        const targetSlug =
+          (initialCompany && port.companies.some((c) => c.company.slug === initialCompany)
+            ? initialCompany
+            : null) ??
+          port.companies[0]?.company.slug ??
+          null;
+        setSelectedCompany(targetSlug);
+        if (targetSlug) {
+          const [ov, mem, botInsp] = await Promise.all([
+            companyOsApi.getOverview(targetSlug),
+            companyOsApi.listMemory(targetSlug),
+            initialBot
+              ? companyOsApi.inspectBot(targetSlug, initialBot).catch(() => null)
+              : Promise.resolve(null),
           ]);
           if (cancelled) return;
           setOverview(ov);
           setMemories(mem.entries);
+          setSelectedBot(botInsp);
         }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err));
@@ -158,7 +206,7 @@ export function CompanyOsStudioPage({ embedded = false }: { embedded?: boolean }
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initialCompany, initialTab, initialBot, initialAction]);
 
   const handleSelectCompany = async (slug: string) => {
     setSelectedCompany(slug);

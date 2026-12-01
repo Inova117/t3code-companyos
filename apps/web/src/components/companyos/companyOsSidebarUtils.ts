@@ -1,0 +1,87 @@
+/* oxlint-disable t3code/no-untranslated-copy -- CompanyOS prompts and labels are authored natively in Spanish for this fork */
+import type { CompanyOsOverview, CompanyOsPortfolioItem } from "./companyOsApi";
+
+export type SidebarModeTab = "chats" | "bots";
+
+export const COMPANYOS_SIDEBAR_TAB_STORAGE_KEY = "t3code:companyos-sidebar-tab:v1";
+export const COMPANYOS_UPDATED_EVENT = "companyos:updated";
+
+export function notifyCompanyOsUpdated(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(COMPANYOS_UPDATED_EVENT));
+  }
+}
+
+function normalizeWorkspacePath(rawPath: string): string {
+  const trimmed = rawPath.trim().replaceAll("\\", "/");
+  if (trimmed.length <= 1) return trimmed;
+  return trimmed.replace(/\/+$/, "");
+}
+
+export function pathsMatchOrNested(projectPath: string, companyPath: string): boolean {
+  const proj = normalizeWorkspacePath(projectPath);
+  const comp = normalizeWorkspacePath(companyPath);
+  if (!proj || !comp) return false;
+  return proj === comp || proj.startsWith(`${comp}/`);
+}
+
+export function isCompanyOsProject(
+  project: { readonly title: string; readonly workspaceRoot: string },
+  companyWorkspacePaths: ReadonlyArray<string>,
+): boolean {
+  const root = normalizeWorkspacePath(project.workspaceRoot);
+  if (root.includes("/.companyos/") || root.endsWith("/.companyos")) {
+    return true;
+  }
+  if (/companyos/i.test(project.title)) {
+    return true;
+  }
+  return companyWorkspacePaths.some((companyPath) => pathsMatchOrNested(root, companyPath));
+}
+
+export function matchProjectToCompanySlug(
+  project: { readonly title: string; readonly workspaceRoot: string },
+  companies: ReadonlyArray<CompanyOsPortfolioItem>,
+): string | null {
+  const root = normalizeWorkspacePath(project.workspaceRoot);
+  for (const item of companies) {
+    if (pathsMatchOrNested(root, item.company.workspace_path)) {
+      return item.company.slug;
+    }
+  }
+  if (
+    root.includes("/.companyos/") ||
+    root.endsWith("/.companyos") ||
+    /companyos/i.test(project.title)
+  ) {
+    return "__hq__";
+  }
+  return null;
+}
+
+export function formatShortModelLabel(model: string): string {
+  const normalized = model.trim().toLowerCase();
+  if (normalized.includes("opus")) return "Opus 5.5";
+  if (normalized.includes("sonnet")) return "Sonnet";
+  if (normalized.includes("gemini-4-neon")) return "Gemini 4";
+  if (normalized.includes("gemini")) return "Gemini";
+  if (normalized.includes("gpt-5")) return "GPT-5";
+  if (normalized.includes("codex")) return "Codex";
+  const parts = model.split(/[/:]/);
+  return parts[parts.length - 1] || model;
+}
+
+export function buildBotChatStarterPrompt(
+  companySlug: string,
+  companyName: string,
+  bot: CompanyOsOverview["agents"][number],
+): string {
+  return [
+    `Actúa como el bot "${bot.name}" (slug: ${bot.slug}, rol: ${bot.role}) de la empresa "${companyName}" (${companySlug}).`,
+    `Antes de responder o ejecutar acciones:`,
+    `1. Llama a agent_build_delegation_brief({ company: "${companySlug}", agent: "${bot.slug}" }) para cargar tu system prompt, behaviour rules, anti-patterns, golden examples y memoria privada FTS5.`,
+    `2. Respeta todos los guardrails activos de "${companyName}" y pide aprobación CEO cuando aplique.`,
+    ``,
+    `Objetivo de esta sesión: `,
+  ].join("\n");
+}
