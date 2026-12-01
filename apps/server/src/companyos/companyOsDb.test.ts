@@ -100,9 +100,24 @@ describe("CompanyOsDb (native T3 server integration)", () => {
     }) as { id: string };
     CompanyOsDb.checkinMilestone(milestone.id, { currentValue: 30, note: "Meta lograda" });
 
+    CompanyOsDb.bindBotThread("acme-corp", {
+      threadId: "thread-main-1",
+      isMain: true,
+    });
+    CompanyOsDb.bindBotThread("acme-corp", {
+      threadId: "thread-bot-1",
+      agentSlug: "growth-ads",
+    });
+
     const overview = CompanyOsDb.getCompanyOverview("acme-corp");
     expect(overview.agents.length).toBe(2);
     expect(overview.guardrails.length).toBe(1);
     expect(overview.milestones[0]?.status).toBe("achieved");
+    expect(overview.mainThreadId).toBe("thread-main-1");
+    expect(
+      overview.threadBindings.some(
+        (b) => b.threadId === "thread-bot-1" && b.agentSlug === "growth-ads",
+      ),
+    ).toBe(true);
   });
 });

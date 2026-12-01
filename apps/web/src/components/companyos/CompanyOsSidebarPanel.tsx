@@ -9,16 +9,15 @@ import type {
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import {
   BotIcon,
-  BrainIcon,
   Building2Icon,
-  CheckCircle2Icon,
-  ExternalLinkIcon,
-  MessageSquarePlusIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ChevronsUpDownIcon,
+  LayoutDashboardIcon,
+  PinIcon,
   PlusIcon,
   RefreshCwIcon,
-  ShieldAlertIcon,
-  SwordsIcon,
-  TargetIcon,
+  Settings2Icon,
 } from "lucide-react";
 
 import type { NewThreadHandler } from "../../hooks/useHandleNewThread";
@@ -28,9 +27,11 @@ import { SidebarContent } from "../ui/sidebar";
 import { companyOsApi, type CompanyOsOverview, type CompanyOsPortfolio } from "./companyOsApi";
 import {
   buildBotChatStarterPrompt,
+  buildMainCeoChatStarterPrompt,
   COMPANYOS_UPDATED_EVENT,
   formatShortModelLabel,
   matchProjectToCompanySlug,
+  notifyCompanyOsUpdated,
 } from "./companyOsSidebarUtils";
 
 const SELECTED_COMPANY_STORAGE_KEY = "t3code:companyos-sidebar-company:v1";
@@ -78,7 +79,6 @@ export function CompanyOsSidebarPanel({
   const location = useLocation();
   const searchParams = new URLSearchParams(location.searchStr);
   const urlCompany = searchParams.get("company");
-  const urlTab = searchParams.get("tab");
   const urlBot = searchParams.get("bot");
   const isOnStudio = location.pathname === "/companyos";
 
@@ -86,8 +86,11 @@ export function CompanyOsSidebarPanel({
   const [selectedCompanySlug, setSelectedCompanySlug] = useState<string | null>(() => {
     return urlCompany ?? readStoredCompanySlug();
   });
+  const [companyMenuOpen, setCompanyMenuOpen] = useState(false);
   const [overview, setOverview] = useState<CompanyOsOverview | null>(null);
   const [loadingOverview, setLoadingOverview] = useState(false);
+  const [collapsedBots, setCollapsedBots] = useState<Record<string, boolean>>({});
+  const [otherChatsOpen, setOtherChatsOpen] = useState(false);
 
   const effectiveCompanySlug =
     (selectedCompanySlug && companies.some((c) => c.company.slug === selectedCompanySlug)
@@ -97,7 +100,10 @@ export function CompanyOsSidebarPanel({
     companies[0]?.company.slug ??
     null;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads selected company bots and counts from CompanyOS API
+  const activeCompanyItem =
+    companies.find((item) => item.company.slug === effectiveCompanySlug) ?? null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads selected company bots and thread bindings from CompanyOS API
   useEffect(() => {
     if (!effectiveCompanySlug) {
       return;
@@ -133,10 +139,11 @@ export function CompanyOsSidebarPanel({
   const selectCompany = (slug: string) => {
     setSelectedCompanySlug(slug);
     writeStoredCompanySlug(slug);
+    setCompanyMenuOpen(false);
     if (isOnStudio) {
       void navigate({
         to: "/companyos",
-        search: { company: slug, tab: urlTab ?? "bots" },
+        search: { company: slug, tab: "bots" },
       });
     }
   };
@@ -148,6 +155,7 @@ export function CompanyOsSidebarPanel({
     action?: string | undefined;
   }) => {
     onCloseMobile();
+    setCompanyMenuOpen(false);
     const targetCompany = opts?.company ?? effectiveCompanySlug ?? undefined;
     void navigate({
       to: "/companyos",
@@ -160,7 +168,7 @@ export function CompanyOsSidebarPanel({
     });
   };
 
-  // Match T3 projects belonging to the selected company or CompanyOS HQ.
+  // Match ONLY projects belonging to the selected company (never mix old HQ noise into a company).
   const projectMatches = projects.map((project) => ({
     project,
     companySlug: matchProjectToCompanySlug(project, companies),
@@ -170,99 +178,168 @@ export function CompanyOsSidebarPanel({
       ?.project ??
     projectMatches.find((m) => m.companySlug === "__hq__")?.project ??
     null;
-  const companyProjectKeys = new Set(
+  const strictCompanyProjectKeys = new Set(
     projectMatches
-      .filter(
-        (m) =>
-          m.companySlug !== null &&
-          (m.companySlug === effectiveCompanySlug || m.companySlug === "__hq__"),
-      )
-      .map((m) => `${m.project.environmentId}:${m.project.id}`),
-  );
-  const hqProjectKeys = new Set(
-    projectMatches
-      .filter((m) => m.companySlug === "__hq__")
+      .filter((m) => effectiveCompanySlug && m.companySlug === effectiveCompanySlug)
       .map((m) => `${m.project.environmentId}:${m.project.id}`),
   );
 
-  const botThreads = threads
+  // Build thread lookup maps from SQLite bindings
+  const bindingsByThreadId = new Map(
+    (activeOverview?.threadBindings ?? []).map((b) => [b.threadId, b] as const),
+  );
+  const liveThreadsById = new Map<string, EnvironmentThreadShell>(
+    threads
+      .filter((thread) => !thread.archivedAt && !thread.deletedAt)
+      .map((thread) => [String(thread.id), thread] as const),
+  );
+
+  const mainThread = activeOverview?.mainThreadId
+    ? (liveThreadsById.get(activeOverview.mainThreadId) ?? null)
+    : null;
+
+  // Threads bound to each specific bot
+  const threadsByBotSlug = new Map<string, EnvironmentThreadShell[]>();
+  for (const binding of activeOverview?.threadBindings ?? []) {
+    if (binding.agentSlug === "__main__") continue;
+    const thread = liveThreadsById.get(binding.threadId);
+    if (!thread) continue;
+    const bucket = threadsByBotSlug.get(binding.agentSlug) ?? [];
+    bucket.push(thread);
+    threadsByBotSlug.set(binding.agentSlug, bucket);
+  }
+  for (const bucket of threadsByBotSlug.values()) {
+    bucket.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  // Unassigned threads inside this company's workspace (excluding main chat and bot-bound chats)
+  const unassignedCompanyThreads = threads
     .filter(
       (thread) =>
         !thread.archivedAt &&
         !thread.deletedAt &&
-        companyProjectKeys.has(`${thread.environmentId}:${thread.projectId}`),
+        strictCompanyProjectKeys.has(`${thread.environmentId}:${thread.projectId}`) &&
+        thread.id !== mainThread?.id &&
+        !bindingsByThreadId.has(thread.id),
     )
     .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
-  const startChatWithBot = (bot: CompanyOsOverview["agents"][number]) => {
+  const openOrCreateMainChat = async () => {
+    if (mainThread) {
+      onCloseMobile();
+      onSelectThread(scopeThreadRef(mainThread.environmentId, mainThread.id));
+      return;
+    }
+    if (!companyProject || !activeOverview) {
+      openStudio({ tab: "bots" });
+      return;
+    }
+    onCloseMobile();
+    const prompt = buildMainCeoChatStarterPrompt(
+      activeOverview.company.slug,
+      activeOverview.company.name,
+    );
+    const created = await onNewThread(
+      scopeProjectRef(companyProject.environmentId, companyProject.id),
+      { prompt },
+    );
+    if (created?.threadId) {
+      try {
+        await companyOsApi.bindThread(activeOverview.company.slug, {
+          threadId: created.threadId,
+          isMain: true,
+        });
+        notifyCompanyOsUpdated();
+      } catch {
+        // Thread is still open even if binding fails transiently.
+      }
+    }
+  };
+
+  const pinThreadAsMain = async (threadId: string) => {
+    if (!effectiveCompanySlug) return;
+    try {
+      await companyOsApi.bindThread(effectiveCompanySlug, {
+        threadId,
+        isMain: true,
+      });
+      notifyCompanyOsUpdated();
+    } catch {
+      // Ignore transient errors.
+    }
+  };
+
+  const startChatWithBot = async (bot: CompanyOsOverview["agents"][number]) => {
     if (!companyProject || !activeOverview) {
       openStudio({ company: effectiveCompanySlug ?? undefined, tab: "bots", bot: bot.slug });
       return;
     }
     onCloseMobile();
+    setCollapsedBots((prev) => ({ ...prev, [bot.slug]: false }));
     const prompt = buildBotChatStarterPrompt(
       activeOverview.company.slug,
       activeOverview.company.name,
       bot,
     );
-    void onNewThread(scopeProjectRef(companyProject.environmentId, companyProject.id), {
-      prompt,
-    });
+    const created = await onNewThread(
+      scopeProjectRef(companyProject.environmentId, companyProject.id),
+      { prompt },
+    );
+    if (created?.threadId) {
+      try {
+        await companyOsApi.bindThread(activeOverview.company.slug, {
+          threadId: created.threadId,
+          agentSlug: bot.slug,
+        });
+        notifyCompanyOsUpdated();
+      } catch {
+        // Thread is still open even if binding fails transiently.
+      }
+    }
   };
 
-  const startNewCompanyChat = () => {
-    if (!companyProject) {
-      openStudio({ tab: "bots" });
+  const toggleBotFolder = (botSlug: string, hasThreads: boolean) => {
+    if (!hasThreads) {
+      openStudio({ tab: "bots", bot: botSlug });
       return;
     }
-    onCloseMobile();
-    void onNewThread(scopeProjectRef(companyProject.environmentId, companyProject.id));
+    setCollapsedBots((prev) => ({ ...prev, [botSlug]: !prev[botSlug] }));
   };
 
   const pendingApprovalsCount = activeOverview?.pendingApprovals.length ?? 0;
-  const openDebatesCount =
-    activeOverview?.debates.filter((debate) => debate.status === "open").length ?? 0;
+  const isMainChatActive =
+    mainThread !== null && activeThreadKey === `${mainThread.environmentId}:${mainThread.id}`;
+  const isMainChatRunning =
+    mainThread?.runtime?.status === "running" || mainThread?.runtime?.status === "starting";
 
   return (
     <SidebarContent className="min-h-full">
-      <div className="px-2 pb-3">
-        {/* Selector de empresas */}
-        <div className="mb-2.5 space-y-1.5">
-          <div className="flex items-center justify-between px-1">
-            <span className="text-2xs font-medium tracking-wide text-muted-foreground uppercase">
-              Empresas
-            </span>
-            <div className="flex items-center gap-0.5">
-              <SharedTooltipTrigger
-                label="Abrir CompanyOS Studio"
-                render={
-                  <button
-                    type="button"
-                    aria-label="Abrir CompanyOS Studio"
-                    onClick={() => openStudio({ tab: "bots" })}
-                    className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                  >
-                    <ExternalLinkIcon className="size-3.5" />
-                  </button>
-                }
+      <div className="space-y-2.5 px-2 pb-3">
+        {/* 1. Selector de Empresa (Workspace Switcher) */}
+        <div className="relative">
+          {activeCompanyItem ? (
+            <button
+              type="button"
+              onClick={() => setCompanyMenuOpen((open) => !open)}
+              className="flex w-full items-center gap-2 rounded-lg border border-border/70 bg-background/60 px-2.5 py-1.5 text-left transition-colors hover:bg-accent/70"
+            >
+              <span
+                className={cn(
+                  "size-2 shrink-0 rounded-full",
+                  healthDotClass(activeCompanyItem.health.status),
+                )}
               />
-              <SharedTooltipTrigger
-                label="Nueva empresa"
-                render={
-                  <button
-                    type="button"
-                    aria-label="Nueva empresa"
-                    onClick={() => openStudio({ action: "new-company" })}
-                    className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                  >
-                    <PlusIcon className="size-3.5" />
-                  </button>
-                }
-              />
-            </div>
-          </div>
-
-          {companies.length === 0 ? (
+              <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
+                {activeCompanyItem.company.name}
+              </span>
+              {companies.length > 1 ? (
+                <span className="rounded bg-accent px-1 text-3xs text-muted-foreground">
+                  {companies.length}
+                </span>
+              ) : null}
+              <ChevronsUpDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            </button>
+          ) : (
             <button
               type="button"
               onClick={() => openStudio({ action: "new-company" })}
@@ -271,20 +348,22 @@ export function CompanyOsSidebarPanel({
               <Building2Icon className="size-3.5" />
               <span>Crear primera empresa</span>
             </button>
-          ) : (
-            <div className="flex flex-wrap gap-1">
+          )}
+
+          {companyMenuOpen ? (
+            <div className="mt-1 space-y-0.5 rounded-lg border border-border bg-popover p-1 shadow-md">
               {companies.map((item) => {
-                const active = item.company.slug === effectiveCompanySlug;
+                const selected = item.company.slug === effectiveCompanySlug;
                 return (
                   <button
                     key={item.company.id}
                     type="button"
                     onClick={() => selectCompany(item.company.slug)}
                     className={cn(
-                      "inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-colors",
-                      active
-                        ? "border-foreground/25 bg-accent text-foreground"
-                        : "border-border/60 bg-background/40 text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                      "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
+                      selected
+                        ? "bg-accent font-medium text-foreground"
+                        : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                     )}
                   >
                     <span
@@ -293,22 +372,83 @@ export function CompanyOsSidebarPanel({
                         healthDotClass(item.health.status),
                       )}
                     />
-                    <span className="truncate">{item.company.name}</span>
+                    <span className="min-w-0 flex-1 truncate">{item.company.name}</span>
                     {item.counts.pendingApprovals > 0 ? (
-                      <span className="rounded-full bg-warning-surface px-1 text-3xs text-warning-foreground">
+                      <span className="rounded-full bg-warning-surface px-1.5 text-3xs text-warning-foreground">
                         {item.counts.pendingApprovals}
                       </span>
                     ) : null}
                   </button>
                 );
               })}
+              <div className="my-1 border-t border-border/60" />
+              <button
+                type="button"
+                onClick={() => openStudio({ action: "new-company" })}
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+              >
+                <PlusIcon className="size-3.5 shrink-0" />
+                <span>Nueva empresa</span>
+              </button>
             </div>
-          )}
+          ) : null}
         </div>
 
-        {/* Equipo de Bots */}
+        {/* 2. Chat Principal Pinned + Panel de Empresa */}
         {effectiveCompanySlug ? (
-          <div className="mb-3 space-y-1">
+          <div className="space-y-1">
+            <button
+              type="button"
+              onClick={() => void openOrCreateMainChat()}
+              className={cn(
+                "flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs transition-colors",
+                isMainChatActive
+                  ? "border-foreground/20 bg-accent font-medium text-foreground"
+                  : "border-border/60 bg-background/40 text-foreground/90 hover:bg-accent/70",
+              )}
+            >
+              <PinIcon
+                className={cn(
+                  "size-3.5 shrink-0",
+                  isMainChatRunning ? "text-success" : "text-muted-foreground",
+                )}
+              />
+              <span className="min-w-0 flex-1 truncate">
+                {mainThread ? mainThread.title : "Chat principal"}
+              </span>
+              {isMainChatRunning ? (
+                <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-success" />
+              ) : !mainThread ? (
+                <span className="shrink-0 text-3xs text-muted-foreground">Crear</span>
+              ) : null}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openStudio({ tab: "bots" })}
+              className={cn(
+                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
+                isOnStudio && !urlBot
+                  ? "bg-accent font-medium text-foreground"
+                  : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+              )}
+            >
+              <LayoutDashboardIcon className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">
+                Panel de {activeCompanyItem?.company.name ?? effectiveCompanySlug}
+              </span>
+              {pendingApprovalsCount > 0 ? (
+                <span className="rounded-full bg-warning-surface px-1.5 text-3xs font-medium text-warning-foreground">
+                  {pendingApprovalsCount}
+                </span>
+              ) : null}
+            </button>
+          </div>
+        ) : null}
+
+        {/* 3. Bots de la empresa (carpetas desplegables con SUS chats adentro) */}
+        {effectiveCompanySlug ? (
+          <div className="space-y-1 border-t border-border/50 pt-2">
             <div className="flex items-center justify-between px-1">
               <span className="text-2xs font-medium tracking-wide text-muted-foreground uppercase">
                 Bots {activeOverview ? `(${activeOverview.agents.length})` : ""}
@@ -333,9 +473,11 @@ export function CompanyOsSidebarPanel({
               </div>
             </div>
 
-            <div className="space-y-0.5">
+            <div className="space-y-1">
               {(activeOverview?.agents ?? []).map((bot) => {
                 const sc = bot.scorecard;
+                const botThreads = threadsByBotSlug.get(bot.slug) ?? [];
+                const isExpanded = !collapsedBots[bot.slug] && botThreads.length > 0;
                 const isSelectedBot = isOnStudio && urlBot === bot.slug;
                 const statusDot =
                   bot.status === "paused"
@@ -343,56 +485,128 @@ export function CompanyOsSidebarPanel({
                     : sc?.quotaExceeded
                       ? "bg-error"
                       : "bg-success";
-                return (
-                  <div
-                    key={bot.id}
-                    className={cn(
-                      "group flex items-center gap-1 rounded-md px-1.5 py-1.5 transition-colors",
-                      isSelectedBot
-                        ? "bg-accent text-foreground"
-                        : "text-foreground/90 hover:bg-accent/60",
-                    )}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => openStudio({ tab: "bots", bot: bot.slug })}
-                      className="flex min-w-0 flex-1 items-start gap-2 text-left"
-                    >
-                      <span className="relative mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md bg-background/70 text-muted-foreground ring-1 ring-border/60">
-                        <BotIcon className="size-3" />
-                        <span
-                          className={cn(
-                            "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-sidebar",
-                            statusDot,
-                          )}
-                        />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1">
-                          <span className="truncate text-xs font-medium">{bot.name}</span>
-                        </div>
-                        <div className="flex items-center gap-1.5 text-3xs text-muted-foreground">
-                          <span className="truncate">{formatShortModelLabel(bot.model)}</span>
-                          {sc?.firstPassYieldPct !== null && sc?.firstPassYieldPct !== undefined ? (
-                            <span className="shrink-0 text-success">{sc.firstPassYieldPct}%</span>
-                          ) : null}
-                        </div>
-                      </div>
-                    </button>
 
-                    <SharedTooltipTrigger
-                      label={`Iniciar chat con ${bot.name}`}
-                      render={
-                        <button
-                          type="button"
-                          aria-label={`Iniciar chat con ${bot.name}`}
-                          onClick={() => startChatWithBot(bot)}
-                          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-70 hover:bg-background hover:text-foreground group-hover:opacity-100"
-                        >
-                          <MessageSquarePlusIcon className="size-3.5" />
-                        </button>
-                      }
-                    />
+                return (
+                  <div key={bot.id} className="space-y-0.5">
+                    <div
+                      className={cn(
+                        "group flex items-center gap-0.5 rounded-md px-1 py-1 transition-colors",
+                        isSelectedBot
+                          ? "bg-accent text-foreground"
+                          : "text-foreground/90 hover:bg-accent/60",
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleBotFolder(bot.slug, botThreads.length > 0)}
+                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                      >
+                        <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
+                          {botThreads.length > 0 ? (
+                            isExpanded ? (
+                              <ChevronDownIcon className="size-3" />
+                            ) : (
+                              <ChevronRightIcon className="size-3" />
+                            )
+                          ) : null}
+                        </span>
+                        <span className="relative flex size-5 shrink-0 items-center justify-center rounded-md bg-background/70 text-muted-foreground ring-1 ring-border/60">
+                          <BotIcon className="size-3" />
+                          <span
+                            className={cn(
+                              "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-sidebar",
+                              statusDot,
+                            )}
+                          />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-medium">{bot.name}</div>
+                          <div className="flex items-center gap-1 text-3xs text-muted-foreground">
+                            <span className="truncate">{formatShortModelLabel(bot.model)}</span>
+                            {botThreads.length > 0 ? (
+                              <span className="shrink-0">· {botThreads.length}</span>
+                            ) : null}
+                          </div>
+                        </div>
+                      </button>
+
+                      <SharedTooltipTrigger
+                        label={`Configurar ${bot.name} (Behaviour y Memoria)`}
+                        render={
+                          <button
+                            type="button"
+                            aria-label={`Configurar ${bot.name}`}
+                            onClick={() => openStudio({ tab: "bots", bot: bot.slug })}
+                            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 hover:bg-background hover:text-foreground group-hover:opacity-100"
+                          >
+                            <Settings2Icon className="size-3.5" />
+                          </button>
+                        }
+                      />
+                      <SharedTooltipTrigger
+                        label={`Nuevo chat con ${bot.name}`}
+                        render={
+                          <button
+                            type="button"
+                            aria-label={`Nuevo chat con ${bot.name}`}
+                            onClick={() => void startChatWithBot(bot)}
+                            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-70 hover:bg-background hover:text-foreground group-hover:opacity-100"
+                          >
+                            <PlusIcon className="size-3.5" />
+                          </button>
+                        }
+                      />
+                    </div>
+
+                    {isExpanded ? (
+                      <div className="ml-4 space-y-0.5 border-l border-border/60 pl-2">
+                        {botThreads.slice(0, 8).map((thread) => {
+                          const key = `${thread.environmentId}:${thread.id}`;
+                          const isActive = activeThreadKey === key;
+                          const isRunning =
+                            thread.runtime?.status === "running" ||
+                            thread.runtime?.status === "starting";
+                          return (
+                            <div
+                              key={key}
+                              className={cn(
+                                "group/thread flex items-center gap-1 rounded-md px-1.5 py-1 transition-colors",
+                                isActive
+                                  ? "bg-accent font-medium text-foreground"
+                                  : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                              )}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onCloseMobile();
+                                  onSelectThread(scopeThreadRef(thread.environmentId, thread.id));
+                                }}
+                                className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs"
+                              >
+                                {isRunning ? (
+                                  <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-success" />
+                                ) : null}
+                                <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+                              </button>
+                              <SharedTooltipTrigger
+                                label="Fijar como chat principal"
+                                render={
+                                  <button
+                                    type="button"
+                                    aria-label="Fijar como chat principal"
+                                    onClick={() => void pinThreadAsMain(thread.id)}
+                                    className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 hover:bg-background hover:text-foreground group-hover/thread:opacity-100"
+                                  >
+                                    <PinIcon className="size-3" />
+                                  </button>
+                                }
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
                   </div>
                 );
               })}
@@ -400,156 +614,67 @@ export function CompanyOsSidebarPanel({
           </div>
         ) : null}
 
-        {/* Chats de Bots / Empresa */}
-        <div className="mb-3 space-y-1">
-          <div className="flex items-center justify-between px-1">
-            <span className="text-2xs font-medium tracking-wide text-muted-foreground uppercase">
-              Chats de Bots ({botThreads.length})
-            </span>
-            <SharedTooltipTrigger
-              label="Nuevo chat de empresa"
-              render={
-                <button
-                  type="button"
-                  aria-label="Nuevo chat de empresa"
-                  onClick={startNewCompanyChat}
-                  className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                >
-                  <PlusIcon className="size-3.5" />
-                </button>
-              }
-            />
-          </div>
-
-          {botThreads.length === 0 ? (
-            <p className="px-2 py-1.5 text-2xs text-muted-foreground">
-              Sin chats activos todavía. Usa el botón de chat en cualquier bot para arrancar.
-            </p>
-          ) : (
-            <div className="space-y-0.5">
-              {botThreads.slice(0, 15).map((thread) => {
-                const key = `${thread.environmentId}:${thread.id}`;
-                const isActive = activeThreadKey === key;
-                const isRunning =
-                  thread.runtime?.status === "running" || thread.runtime?.status === "starting";
-                const isHq = hqProjectKeys.has(`${thread.environmentId}:${thread.projectId}`);
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => {
-                      onCloseMobile();
-                      onSelectThread(scopeThreadRef(thread.environmentId, thread.id));
-                    }}
-                    className={cn(
-                      "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
-                      isActive
-                        ? "bg-accent font-medium text-foreground"
-                        : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        "size-1.5 shrink-0 rounded-full",
-                        isRunning
-                          ? "animate-pulse bg-success"
-                          : isHq
-                            ? "bg-info"
-                            : "bg-muted-foreground/40",
-                      )}
-                    />
-                    <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-                    {isHq ? (
-                      <span className="shrink-0 rounded bg-background/70 px-1 text-3xs text-muted-foreground">
-                        HQ
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Control de Empresa (Accesos directos al Studio) */}
-        {effectiveCompanySlug ? (
-          <div className="space-y-0.5 border-t border-border/50 pt-2">
-            <div className="px-1 pb-1">
-              <span className="text-2xs font-medium tracking-wide text-muted-foreground uppercase">
-                Control CEO
+        {/* 4. Otros chats de esta empresa sin bot asignado (colapsado por defecto) */}
+        {unassignedCompanyThreads.length > 0 ? (
+          <div className="space-y-1 border-t border-border/50 pt-2">
+            <button
+              type="button"
+              onClick={() => setOtherChatsOpen((open) => !open)}
+              className="flex w-full items-center gap-1.5 px-1 py-0.5 text-left text-2xs font-medium text-muted-foreground hover:text-foreground"
+            >
+              {otherChatsOpen ? (
+                <ChevronDownIcon className="size-3 shrink-0" />
+              ) : (
+                <ChevronRightIcon className="size-3 shrink-0" />
+              )}
+              <span className="uppercase tracking-wide">
+                Otros chats ({unassignedCompanyThreads.length})
               </span>
-            </div>
+            </button>
 
-            {(
-              [
-                {
-                  tab: "milestones",
-                  label: "Milestones",
-                  icon: TargetIcon,
-                  count: activeOverview?.milestones.length ?? 0,
-                  highlight: false,
-                },
-                {
-                  tab: "approvals",
-                  label: "Aprobaciones CEO",
-                  icon: CheckCircle2Icon,
-                  count: pendingApprovalsCount,
-                  highlight: pendingApprovalsCount > 0,
-                },
-                {
-                  tab: "warroom",
-                  label: "War-Room y Canales",
-                  icon: SwordsIcon,
-                  count: openDebatesCount,
-                  highlight: false,
-                },
-                {
-                  tab: "memory",
-                  label: "Memoria FTS5",
-                  icon: BrainIcon,
-                  count: null,
-                  highlight: false,
-                },
-                {
-                  tab: "guardrails",
-                  label: "Guardrails",
-                  icon: ShieldAlertIcon,
-                  count: activeOverview?.guardrails.length ?? 0,
-                  highlight: false,
-                },
-              ] as const
-            ).map((item) => {
-              const Icon = item.icon;
-              const active = isOnStudio && (urlTab ?? "bots") === item.tab;
-              return (
-                <button
-                  key={item.tab}
-                  type="button"
-                  onClick={() => openStudio({ tab: item.tab })}
-                  className={cn(
-                    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs transition-colors",
-                    active
-                      ? "bg-accent font-medium text-foreground"
-                      : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                  )}
-                >
-                  <Icon className="size-3.5 shrink-0" />
-                  <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
-                  {item.count !== null && item.count > 0 ? (
-                    <span
+            {otherChatsOpen ? (
+              <div className="space-y-0.5 pl-1">
+                {unassignedCompanyThreads.slice(0, 10).map((thread) => {
+                  const key = `${thread.environmentId}:${thread.id}`;
+                  const isActive = activeThreadKey === key;
+                  return (
+                    <div
+                      key={key}
                       className={cn(
-                        "rounded-full px-1.5 text-3xs font-medium",
-                        item.highlight
-                          ? "bg-warning-surface text-warning-foreground"
-                          : "bg-background/70 text-muted-foreground",
+                        "group/other flex items-center gap-1 rounded-md px-1.5 py-1 transition-colors",
+                        isActive
+                          ? "bg-accent font-medium text-foreground"
+                          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                       )}
                     >
-                      {item.count}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onCloseMobile();
+                          onSelectThread(scopeThreadRef(thread.environmentId, thread.id));
+                        }}
+                        className="min-w-0 flex-1 truncate text-left text-xs"
+                      >
+                        {thread.title}
+                      </button>
+                      <SharedTooltipTrigger
+                        label="Fijar como chat principal"
+                        render={
+                          <button
+                            type="button"
+                            aria-label="Fijar como chat principal"
+                            onClick={() => void pinThreadAsMain(thread.id)}
+                            className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 hover:bg-background hover:text-foreground group-hover/other:opacity-100"
+                          >
+                            <PinIcon className="size-3" />
+                          </button>
+                        }
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>

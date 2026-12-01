@@ -214,6 +214,13 @@ export interface CompanyOsOverview {
     content: string;
     created_at: string;
   }>;
+  mainThreadId: string | null;
+  threadBindings: Array<{
+    threadId: string;
+    agentSlug: string;
+    isPinned: boolean;
+    createdAt: string;
+  }>;
 }
 
 export interface CompanyOsBotInspection {
@@ -446,4 +453,22 @@ export const companyOsApi = {
       method: "POST",
       body: JSON.stringify(input),
     }),
+
+  bindThread: (
+    company: string,
+    input: { threadId: string; agentSlug?: string; isMain?: boolean },
+  ) =>
+    companyOsFetch<{ threadId: string; companySlug: string; agentSlug: string; isPinned: boolean }>(
+      `/companies/${encodeURIComponent(company)}/threads`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    ),
+
+  unbindThread: (company: string, threadId: string) =>
+    companyOsFetch<{ ok: boolean; threadId: string }>(
+      `/companies/${encodeURIComponent(company)}/threads/${encodeURIComponent(threadId)}`,
+      { method: "DELETE" },
+    ),
 };

@@ -636,6 +636,15 @@ function ensureBaseSchema(db: DatabaseSync): void {
       task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS bot_threads (
+      thread_id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      agent_slug TEXT NOT NULL,
+      is_pinned INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_bot_threads_company ON bot_threads(company_id, agent_slug);
   `);
 
   ensureColumn(db, "agents", "behavior_rules_json", "TEXT NOT NULL DEFAULT '[]'");
@@ -1128,6 +1137,21 @@ export function getCompanyOverview(companySlugOrId: string) {
          ) ORDER BY created_at ASC`,
       )
       .all(company.id) as unknown as ChannelMessageRow[];
+    const threadBindings = db
+      .prepare(
+        `SELECT thread_id AS threadId, agent_slug AS agentSlug, is_pinned AS isPinned, created_at AS createdAt
+         FROM bot_threads WHERE company_id = ? ORDER BY created_at DESC`,
+      )
+      .all(company.id) as Array<{
+      threadId: string;
+      agentSlug: string;
+      isPinned: number;
+      createdAt: string;
+    }>;
+    const mainThreadBinding =
+      threadBindings.find((b) => b.agentSlug === "__main__" && b.isPinned === 1) ??
+      threadBindings.find((b) => b.agentSlug === "__main__") ??
+      null;
     const health = computeHealth(db, company);
 
     return {
@@ -1156,6 +1180,13 @@ export function getCompanyOverview(companySlugOrId: string) {
       debates,
       channels,
       recentChannelMessages,
+      mainThreadId: mainThreadBinding?.threadId ?? null,
+      threadBindings: threadBindings.map((b) => ({
+        threadId: b.threadId,
+        agentSlug: b.agentSlug,
+        isPinned: b.isPinned === 1,
+        createdAt: b.createdAt,
+      })),
     };
   });
 }
@@ -1848,5 +1879,59 @@ export function createTask(
       now,
     );
     return db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+  });
+}
+
+export function bindBotThread(
+  companySlugOrId: string,
+  input: {
+    threadId: string;
+    agentSlug?: string | undefined;
+    isMain?: boolean | undefined;
+  },
+) {
+  return withCompanyOsDb((db) => {
+    const company = resolveCompany(db, companySlugOrId);
+    const threadId = input.threadId.trim();
+    if (!threadId) {
+      throw new Error("threadId is required.");
+    }
+    const isMain = Boolean(input.isMain) || input.agentSlug === "__main__";
+    const agentSlug = isMain ? "__main__" : input.agentSlug?.trim() || "__main__";
+    if (!isMain) {
+      resolveAgent(db, company.id, agentSlug);
+    }
+    const now = nowIso();
+    if (isMain) {
+      db.prepare(
+        "UPDATE bot_threads SET is_pinned = 0 WHERE company_id = ? AND agent_slug = '__main__'",
+      ).run(company.id);
+    }
+    db.prepare(
+      `INSERT INTO bot_threads (thread_id, company_id, agent_slug, is_pinned, created_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(thread_id) DO UPDATE SET
+         company_id = excluded.company_id,
+         agent_slug = excluded.agent_slug,
+         is_pinned = excluded.is_pinned`,
+    ).run(threadId, company.id, agentSlug, isMain ? 1 : 0, now);
+
+    return {
+      threadId,
+      companySlug: company.slug,
+      agentSlug,
+      isPinned: isMain,
+    };
+  });
+}
+
+export function unbindBotThread(companySlugOrId: string, threadId: string) {
+  return withCompanyOsDb((db) => {
+    const company = resolveCompany(db, companySlugOrId);
+    db.prepare("DELETE FROM bot_threads WHERE company_id = ? AND thread_id = ?").run(
+      company.id,
+      threadId,
+    );
+    return { ok: true, threadId };
   });
 }

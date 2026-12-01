@@ -277,6 +277,25 @@ function dispatchCompanyOsSync(
         201,
       );
     }
+
+    if (resource === "threads") {
+      if (method === "POST" && segments.length === 3) {
+        if (typeof body.threadId !== "string" || !body.threadId.trim()) {
+          return jsonErr("threadId is required.", 400);
+        }
+        return jsonOk(
+          CompanyOsDb.bindBotThread(company, {
+            threadId: body.threadId.trim(),
+            agentSlug: typeof body.agentSlug === "string" ? body.agentSlug.trim() : "__main__",
+            isMain: Boolean(body.isMain),
+          }),
+          201,
+        );
+      }
+      if (method === "DELETE" && segments.length === 4) {
+        return jsonOk(CompanyOsDb.unbindBotThread(company, segments[3]!));
+      }
+    }
   }
 
   return jsonErr(`Not found: ${method} ${pathname}`, 404);

@@ -85,3 +85,11 @@ export function buildBotChatStarterPrompt(
     `Objetivo de esta sesión: `,
   ].join("\n");
 }
+
+export function buildMainCeoChatStarterPrompt(companySlug: string, companyName: string): string {
+  return [
+    `Este es el chat principal CEO de "${companyName}" (${companySlug}).`,
+    `Coordina el equipo de bots, revisa milestones, aprobaciones pendientes y delega a especialistas usando company-os.`,
+    `Primero ejecuta company_get_overview({ company: "${companySlug}" }) y dame el estado actual.`,
+  ].join("\n");
+}
