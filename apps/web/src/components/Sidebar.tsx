@@ -1240,7 +1240,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ? "working"
     : hasAnyOpenCompanyDebate
       ? "debating"
-      : companyOsThreads.some((thread) => hasUnseenCompletion(thread))
+      : companyOsThreads.some(
+            (thread) => thread.lineage.parentThreadId === null && hasUnseenCompletion(thread),
+          )
         ? "done"
         : "idle";
   const nonCompanyOsThreads =

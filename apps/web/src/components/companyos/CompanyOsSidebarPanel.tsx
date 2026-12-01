@@ -295,12 +295,13 @@ export function CompanyOsSidebarPanel({
     bucket.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
-  // Unassigned threads inside this company's workspace (excluding main chat and bot-bound chats)
+  // Unassigned top-level threads inside this company's workspace (excluding subagents, main chat, and bot-bound chats)
   const unassignedCompanyThreads = threads
     .filter(
       (thread) =>
         !thread.archivedAt &&
         !thread.deletedAt &&
+        thread.lineage.parentThreadId === null &&
         strictCompanyProjectKeys.has(`${thread.environmentId}:${thread.projectId}`) &&
         thread.id !== mainThread?.id &&
         !bindingsByThreadId.has(thread.id),
@@ -422,8 +423,12 @@ export function CompanyOsSidebarPanel({
         )
       : [];
     const hasWorking = coThreads.some((t) => resolveThreadActivity(t).kind === "working");
-    const hasAttention = coThreads.some((t) => resolveThreadActivity(t).kind === "attention");
-    const hasDone = coThreads.some((t) => resolveThreadActivity(t).kind === "done");
+    const hasAttention = coThreads.some(
+      (t) => t.lineage.parentThreadId === null && resolveThreadActivity(t).kind === "attention",
+    );
+    const hasDone = coThreads.some(
+      (t) => t.lineage.parentThreadId === null && resolveThreadActivity(t).kind === "done",
+    );
     const openDebate = item.activeDebates?.[0] ?? null;
 
     if (hasWorking) {
@@ -959,7 +964,7 @@ export function CompanyOsSidebarPanel({
 
             {otherChatsOpen && unassignedCompanyThreads.length > 0 ? (
               <div className="space-y-0.5 pl-1">
-                {unassignedCompanyThreads.slice(0, 25).map((thread) => {
+                {unassignedCompanyThreads.slice(0, 50).map((thread) => {
                   const key = `${thread.environmentId}:${thread.id}`;
                   const isActive = activeThreadKey === key;
                   const activity = resolveThreadActivity(thread);
