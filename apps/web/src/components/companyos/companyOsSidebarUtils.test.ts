@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   formatShortModelLabel,
+  isCompanyOsHqProject,
   isCompanyOsProject,
   matchProjectToCompanySlug,
   pathsMatchOrNested,
+  shouldHideThreadFromChatsTab,
+  workspaceFolderLabel,
 } from "./companyOsSidebarUtils";
 import type { CompanyOsPortfolioItem } from "./companyOsApi";
 
@@ -86,5 +89,48 @@ describe("companyOsSidebarUtils", () => {
     expect(pathsMatchOrNested("/home/martin/co-other", "/home/martin/co")).toBe(false);
     expect(formatShortModelLabel("claude-opus-5-5")).toBe("Opus 5.5");
     expect(formatShortModelLabel("gemini-4-neon")).toBe("Gemini 4");
+    expect(workspaceFolderLabel("/home/martin/.t3/projects/ambitious/")).toBe("ambitious");
+  });
+
+  it("keeps normal project chats visible in Chats tab and hides only HQ or bound bot threads", () => {
+    expect(
+      isCompanyOsHqProject({ title: "CompanyOS HQ", workspaceRoot: "/home/martin/.companyos/hq" }),
+    ).toBe(true);
+    expect(
+      isCompanyOsHqProject({
+        title: "Ambitious",
+        workspaceRoot: "/home/martin/.t3/projects/ambitious",
+      }),
+    ).toBe(false);
+
+    const hqKeys = new Set(["env1:proj-hq"]);
+    const boundIds = new Set(["thread-bot-1"]);
+
+    // Regular coding chat inside a company workspace MUST stay visible in Chats
+    expect(
+      shouldHideThreadFromChatsTab(
+        { id: "thread-normal-ambitious", environmentId: "env1", projectId: "proj-ambitious" },
+        hqKeys,
+        boundIds,
+      ),
+    ).toBe(false);
+
+    // Explicitly bound bot/main chat moves to Bots tab
+    expect(
+      shouldHideThreadFromChatsTab(
+        { id: "thread-bot-1", environmentId: "env1", projectId: "proj-ambitious" },
+        hqKeys,
+        boundIds,
+      ),
+    ).toBe(true);
+
+    // Internal HQ thread stays hidden from Chats
+    expect(
+      shouldHideThreadFromChatsTab(
+        { id: "thread-hq-1", environmentId: "env1", projectId: "proj-hq" },
+        hqKeys,
+        boundIds,
+      ),
+    ).toBe(true);
   });
 });

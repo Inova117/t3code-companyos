@@ -25,18 +25,47 @@ export function pathsMatchOrNested(projectPath: string, companyPath: string): bo
   return proj === comp || proj.startsWith(`${comp}/`);
 }
 
-export function isCompanyOsProject(
-  project: { readonly title: string; readonly workspaceRoot: string },
-  companyWorkspacePaths: ReadonlyArray<string>,
-): boolean {
+export function isCompanyOsHqProject(project: {
+  readonly title: string;
+  readonly workspaceRoot: string;
+}): boolean {
   const root = normalizeWorkspacePath(project.workspaceRoot);
   if (root.includes("/.companyos/") || root.endsWith("/.companyos")) {
     return true;
   }
+  return /companyos\s*hq/i.test(project.title);
+}
+
+export function isCompanyOsProject(
+  project: { readonly title: string; readonly workspaceRoot: string },
+  companyWorkspacePaths: ReadonlyArray<string>,
+): boolean {
+  if (isCompanyOsHqProject(project)) {
+    return true;
+  }
+  const root = normalizeWorkspacePath(project.workspaceRoot);
   if (/companyos/i.test(project.title)) {
     return true;
   }
   return companyWorkspacePaths.some((companyPath) => pathsMatchOrNested(root, companyPath));
+}
+
+export function shouldHideThreadFromChatsTab(
+  thread: { readonly id: string; readonly environmentId: string; readonly projectId: string },
+  hqProjectKeys: ReadonlySet<string>,
+  boundThreadIds: ReadonlySet<string>,
+): boolean {
+  if (boundThreadIds.has(thread.id)) {
+    return true;
+  }
+  return hqProjectKeys.has(`${thread.environmentId}:${thread.projectId}`);
+}
+
+export function workspaceFolderLabel(workspacePath: string): string {
+  const normalized = normalizeWorkspacePath(workspacePath);
+  if (!normalized) return "";
+  const parts = normalized.split("/").filter(Boolean);
+  return parts[parts.length - 1] ?? normalized;
 }
 
 export function matchProjectToCompanySlug(

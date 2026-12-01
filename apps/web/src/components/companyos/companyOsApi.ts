@@ -34,6 +34,7 @@ export interface CompanyOsPortfolio {
   totalActiveBots: number;
   totalOpenTasks: number;
   totalPendingApprovals: number;
+  boundThreadIds?: string[];
   companies: CompanyOsPortfolioItem[];
 }
 

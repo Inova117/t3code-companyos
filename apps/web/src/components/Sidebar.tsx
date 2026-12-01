@@ -272,7 +272,8 @@ import {
 import { CompanyOsSidebarPanel } from "./companyos/CompanyOsSidebarPanel";
 import {
   COMPANYOS_SIDEBAR_TAB_STORAGE_KEY,
-  isCompanyOsProject,
+  isCompanyOsHqProject,
+  shouldHideThreadFromChatsTab,
   type SidebarModeTab,
 } from "./companyos/companyOsSidebarUtils";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -1167,7 +1168,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const currentPathname = useLocation({ select: (location) => location.pathname });
   const {
     portfolio: companyOsPortfolio,
-    companyWorkspacePaths,
+    boundThreadIds: companyOsBoundThreadIds,
     alertCount: companyOsAlertCount,
     botCount: companyOsBotCount,
   } = useCompanyOsPortfolioSummary();
@@ -1193,17 +1194,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       void router.navigate({ to: "/" });
     }
   };
-  const companyOsProjectKeys = new Set(
+  const companyOsHqProjectKeys = new Set(
     projects
-      .filter((project) => isCompanyOsProject(project, companyWorkspacePaths))
+      .filter((project) => isCompanyOsHqProject(project))
       .map((project) => `${project.environmentId}:${project.id}`),
   );
+  const companyOsBoundThreadIdSet = new Set(companyOsBoundThreadIds);
   const threads = useQuietThreadShells();
   const nonCompanyOsThreads =
-    companyOsProjectKeys.size === 0
+    companyOsHqProjectKeys.size === 0 && companyOsBoundThreadIdSet.size === 0
       ? threads
       : threads.filter(
-          (thread) => !companyOsProjectKeys.has(`${thread.environmentId}:${thread.projectId}`),
+          (thread) =>
+            !shouldHideThreadFromChatsTab(
+              thread,
+              companyOsHqProjectKeys,
+              companyOsBoundThreadIdSet,
+            ),
         );
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =

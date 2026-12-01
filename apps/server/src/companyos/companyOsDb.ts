@@ -1016,11 +1016,16 @@ export function getPortfolio() {
       };
     });
 
+    const boundThreadRows = db
+      .prepare("SELECT DISTINCT thread_id FROM bot_threads")
+      .all() as unknown as Array<{ thread_id: string }>;
+
     return {
       totalCompanies: items.length,
       totalActiveBots: items.reduce((s, x) => s + x.counts.activeAgents, 0),
       totalOpenTasks: items.reduce((s, x) => s + x.counts.openTasks, 0),
       totalPendingApprovals: items.reduce((s, x) => s + x.counts.pendingApprovals, 0),
+      boundThreadIds: boundThreadRows.map((row) => row.thread_id),
       companies: items,
     };
   });

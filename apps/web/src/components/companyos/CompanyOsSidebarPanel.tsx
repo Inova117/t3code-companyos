@@ -32,6 +32,7 @@ import {
   formatShortModelLabel,
   matchProjectToCompanySlug,
   notifyCompanyOsUpdated,
+  workspaceFolderLabel,
 } from "./companyOsSidebarUtils";
 
 const SELECTED_COMPANY_STORAGE_KEY = "t3code:companyos-sidebar-company:v1";
@@ -90,7 +91,7 @@ export function CompanyOsSidebarPanel({
   const [overview, setOverview] = useState<CompanyOsOverview | null>(null);
   const [loadingOverview, setLoadingOverview] = useState(false);
   const [collapsedBots, setCollapsedBots] = useState<Record<string, boolean>>({});
-  const [otherChatsOpen, setOtherChatsOpen] = useState(false);
+  const [otherChatsOpen, setOtherChatsOpen] = useState(true);
 
   const effectiveCompanySlug =
     (selectedCompanySlug && companies.some((c) => c.company.slug === selectedCompanySlug)
@@ -372,7 +373,14 @@ export function CompanyOsSidebarPanel({
                         healthDotClass(item.health.status),
                       )}
                     />
-                    <span className="min-w-0 flex-1 truncate">{item.company.name}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate">{item.company.name}</div>
+                      {workspaceFolderLabel(item.company.workspace_path) ? (
+                        <div className="truncate text-3xs text-muted-foreground/80">
+                          {workspaceFolderLabel(item.company.workspace_path)}
+                        </div>
+                      ) : null}
+                    </div>
                     {item.counts.pendingApprovals > 0 ? (
                       <span className="rounded-full bg-warning-surface px-1.5 text-3xs text-warning-foreground">
                         {item.counts.pendingApprovals}
@@ -634,7 +642,7 @@ export function CompanyOsSidebarPanel({
 
             {otherChatsOpen ? (
               <div className="space-y-0.5 pl-1">
-                {unassignedCompanyThreads.slice(0, 10).map((thread) => {
+                {unassignedCompanyThreads.slice(0, 25).map((thread) => {
                   const key = `${thread.environmentId}:${thread.id}`;
                   const isActive = activeThreadKey === key;
                   return (

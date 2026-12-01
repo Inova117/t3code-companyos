@@ -52,6 +52,7 @@ export function useCompanyOsPortfolioSummary() {
     portfolio,
     companies,
     companyWorkspacePaths,
+    boundThreadIds: portfolio?.boundThreadIds ?? [],
     alertCount,
     botCount: portfolio?.totalActiveBots ?? 0,
   };
