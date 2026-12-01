@@ -1,6 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- CompanyOS Studio is authored natively in Spanish for this fork */
 import { useEffect, useState } from "react";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { useRouter } from "@tanstack/react-router";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   AlertTriangleIcon,
   BotIcon,
@@ -8,7 +9,9 @@ import {
   Building2Icon,
   CheckCircle2Icon,
   CheckIcon,
+  CrownIcon,
   FlameIcon,
+  MessageSquareIcon,
   PinIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -21,7 +24,8 @@ import {
 
 import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { cn } from "../../lib/utils";
-import { useProjects } from "../../state/entities";
+import { useProjects, useQuietThreadShells } from "../../state/entities";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -30,7 +34,9 @@ import { CompanyOsBotEditor } from "./CompanyOsBotEditor";
 import { CompanyOsCulturePanel } from "./CompanyOsCulturePanel";
 import { CompanyOsWarRoomGroup } from "./CompanyOsWarRoomGroup";
 import {
+  buildBotChatStarterPrompt,
   buildLiveWarRoomDebatePrompt,
+  buildMainCeoChatStarterPrompt,
   matchProjectToCompanySlug,
   notifyCompanyOsUpdated,
 } from "./companyOsSidebarUtils";
@@ -134,7 +140,9 @@ export function CompanyOsStudioPage({
   const [newMemContent, setNewMemContent] = useState("");
   const [newMemPinned, setNewMemPinned] = useState(true);
 
+  const router = useRouter();
   const projects = useProjects();
+  const threads = useQuietThreadShells();
   const { handleNewThread } = useHandleNewThread();
   const [newGrPattern, setNewGrPattern] = useState("");
   const [newGrPolicy, setNewGrPolicy] = useState<CompanyOsGuardrail["policy"]>("require_ceo");
@@ -387,14 +395,81 @@ export function CompanyOsStudioPage({
     }
   };
 
-  const handleLaunchLiveDebate = async (debate: CompanyOsDebate) => {
-    if (!overview || !portfolio) return;
-    const matched =
+  const resolveCompanyProject = () => {
+    if (!overview || !portfolio) return null;
+    return (
       projects.find(
         (p) => matchProjectToCompanySlug(p, portfolio.companies) === overview.company.slug,
       ) ??
       projects.find((p) => matchProjectToCompanySlug(p, portfolio.companies) === "__hq__") ??
-      null;
+      null
+    );
+  };
+
+  const handleOpenMainChat = async (draftPrompt?: string) => {
+    if (!overview) return;
+    if (overview.mainThreadId && !draftPrompt) {
+      const existing = threads.find(
+        (t) => !t.archivedAt && !t.deletedAt && t.id === overview.mainThreadId,
+      );
+      if (existing) {
+        void router.navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(scopeThreadRef(existing.environmentId, existing.id)),
+        });
+        return;
+      }
+    }
+    const matched = resolveCompanyProject();
+    if (!matched) {
+      setError("No se encontró un proyecto vinculado para abrir el Chat Principal.");
+      return;
+    }
+    const prompt =
+      draftPrompt ?? buildMainCeoChatStarterPrompt(overview.company.slug, overview.company.name);
+    const created = await handleNewThread(scopeProjectRef(matched.environmentId, matched.id), {
+      prompt,
+    });
+    if (created?.threadId && !overview.mainThreadId) {
+      try {
+        await companyOsApi.bindThread(overview.company.slug, {
+          threadId: created.threadId,
+          isMain: true,
+        });
+        notifyCompanyOsUpdated();
+      } catch {
+        // Thread is still open even if binding fails transiently.
+      }
+    }
+  };
+
+  const handleChatWithBot = async (bot: CompanyOsOverview["agents"][number]) => {
+    if (!overview) return;
+    const matched = resolveCompanyProject();
+    if (!matched) {
+      setError("No se encontró un proyecto vinculado para abrir un chat con este bot.");
+      return;
+    }
+    const prompt = buildBotChatStarterPrompt(overview.company.slug, overview.company.name, bot);
+    const created = await handleNewThread(scopeProjectRef(matched.environmentId, matched.id), {
+      prompt,
+    });
+    if (created?.threadId) {
+      try {
+        await companyOsApi.bindThread(overview.company.slug, {
+          threadId: created.threadId,
+          agentSlug: bot.slug,
+        });
+        notifyCompanyOsUpdated();
+      } catch {
+        // Thread is still open even if binding fails transiently.
+      }
+    }
+  };
+
+  const handleLaunchLiveDebate = async (debate: CompanyOsDebate) => {
+    if (!overview || !portfolio) return;
+    const matched = resolveCompanyProject();
     if (!matched) {
       setError("No se encontró un proyecto vinculado para lanzar el debate en vivo.");
       return;
@@ -565,15 +640,23 @@ export function CompanyOsStudioPage({
               </p>
             ) : null}
           </div>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={loading}
-            onClick={() => void refreshAll(selectedCompany, selectedBot?.agent.slug)}
-          >
-            <RefreshCwIcon className="size-3.5" />
-            Actualizar
-          </Button>
+          <div className="flex items-center gap-2">
+            {overview ? (
+              <Button size="sm" variant="default" onClick={() => void handleOpenMainChat()}>
+                <CrownIcon className="size-3.5" />
+                Ir al Chat Principal
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={loading}
+              onClick={() => void refreshAll(selectedCompany, selectedBot?.agent.slug)}
+            >
+              <RefreshCwIcon className="size-3.5" />
+              Actualizar
+            </Button>
+          </div>
         </header>
 
         {/* Tabs bar */}
@@ -656,9 +739,25 @@ export function CompanyOsStudioPage({
 
           {overview && overview.health.issues.length > 0 && !selectedBot ? (
             <div className="mb-5 rounded-lg border border-warning/40 bg-warning/10 p-3">
-              <div className="mb-1.5 flex items-center gap-2 text-xs font-semibold text-warning-foreground">
-                <AlertTriangleIcon className="size-4" />
-                Watchdog SLA: {overview.health.issues.length} alerta(s) activa(s)
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-warning-foreground">
+                  <AlertTriangleIcon className="size-4" />
+                  Watchdog SLA: {overview.health.issues.length} alerta(s) activa(s)
+                </div>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() =>
+                    void handleOpenMainChat(
+                      overview.mainThreadId
+                        ? undefined
+                        : `Alerta Watchdog SLA en ${overview.company.name}: ${overview.health.issues.map((i) => `${i.code}: ${i.detail}`).join(" | ")}. Dame plan concreto para resolverlo hoy.`,
+                    )
+                  }
+                >
+                  <CrownIcon className="size-3" />
+                  Resolver en Chat Principal
+                </Button>
               </div>
               <div className="flex flex-col gap-1">
                 {overview.health.issues.map((iss) => (
@@ -779,13 +878,23 @@ export function CompanyOsStudioPage({
                               </div>
                               <p className="mt-0.5 text-xs text-muted-foreground">{ag.role}</p>
                             </div>
-                            <Button
-                              size="xs"
-                              variant="outline"
-                              onClick={() => void handleOpenBot(ag.slug)}
-                            >
-                              Supervisar & Editar
-                            </Button>
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                size="xs"
+                                variant="default"
+                                onClick={() => void handleChatWithBot(ag)}
+                              >
+                                <MessageSquareIcon className="size-3" />
+                                Chatear
+                              </Button>
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                onClick={() => void handleOpenBot(ag.slug)}
+                              >
+                                Supervisar &amp; Editar
+                              </Button>
+                            </div>
                           </div>
 
                           <div className="flex flex-wrap gap-1.5">
