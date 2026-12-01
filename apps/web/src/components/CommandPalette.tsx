@@ -85,6 +85,7 @@ import {
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
+  Building2Icon,
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
@@ -1858,6 +1859,17 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:companyos",
+    searchTerms: ["companyos", "empresas", "bots", "studio", "milestones", "warroom", "memoria"],
+    title: gt("Open Companies & Bots"),
+    icon: <Building2Icon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/companyos" });
+    },
+  });
 
   actionItems.push({
     kind: "action",

@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   ArchiveIcon,
+  Building2Icon,
   FlaskConicalIcon,
   BotIcon,
   createLucideIcon,
@@ -107,6 +108,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/browser": GlobeIcon,
   "/settings/devices": SmartphoneIcon,
   "/settings/scheduled-tasks": CalendarClockIcon,
+  "/settings/companyos": Building2Icon,
   "/settings/source-control": GitBranchIcon,
   "/settings/worktrees": FolderTreeIcon,
   "/settings/connections": ServerIcon,
