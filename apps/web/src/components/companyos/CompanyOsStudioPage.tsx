@@ -7,6 +7,7 @@ import {
   Building2Icon,
   CheckCircle2Icon,
   CheckIcon,
+  FlameIcon,
   MessageSquareIcon,
   PinIcon,
   PlusIcon,
@@ -24,6 +25,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { CompanyOsBotEditor } from "./CompanyOsBotEditor";
+import { CompanyOsCulturePanel } from "./CompanyOsCulturePanel";
 import { notifyCompanyOsUpdated } from "./companyOsSidebarUtils";
 import {
   companyOsApi,
@@ -34,7 +36,14 @@ import {
   type CompanyOsPortfolio,
 } from "./companyOsApi";
 
-type StudioTab = "bots" | "milestones" | "approvals" | "memory" | "warroom" | "guardrails";
+type StudioTab =
+  | "bots"
+  | "culture"
+  | "milestones"
+  | "approvals"
+  | "memory"
+  | "warroom"
+  | "guardrails";
 
 function healthVariant(status: "healthy" | "degraded" | "critical") {
   if (status === "healthy") return "success" as const;
@@ -51,6 +60,7 @@ function milestoneVariant(status: string) {
 function parseStudioTab(raw: string | undefined): StudioTab | null {
   if (
     raw === "bots" ||
+    raw === "culture" ||
     raw === "milestones" ||
     raw === "approvals" ||
     raw === "memory" ||
@@ -562,6 +572,14 @@ export function CompanyOsStudioPage({
             >
               <BotIcon className="size-3.5" />
               Bots & Behaviour ({overview.agents.length})
+            </Button>
+            <Button
+              size="xs"
+              variant={activeTab === "culture" ? "default" : "ghost"}
+              onClick={() => setActiveTab("culture")}
+            >
+              <FlameIcon className="size-3.5" />
+              Cultura & Estándar
             </Button>
             <Button
               size="xs"
@@ -1163,6 +1181,24 @@ export function CompanyOsStudioPage({
                     </div>
                   </div>
                 </div>
+              ) : null}
+
+              {/* CULTURE & BAR RAISER TAB */}
+              {activeTab === "culture" && overview.culture ? (
+                <CompanyOsCulturePanel
+                  key={`${overview.company.slug}:${overview.culture.operatingModel}:${overview.culture.currentBottleneck}`}
+                  companySlug={overview.company.slug}
+                  culture={overview.culture}
+                  barRaiserStats={overview.barRaiserStats}
+                  onSaved={async () => {
+                    if (selectedCompany) {
+                      await refreshCompanyData(selectedCompany, null);
+                    }
+                  }}
+                  onOpenBarRaiser={(agentSlug) => {
+                    void handleOpenBot(agentSlug);
+                  }}
+                />
               ) : null}
 
               {/* GUARDRAILS TAB */}

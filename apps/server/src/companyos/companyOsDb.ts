@@ -30,6 +30,20 @@ export type CompanyOsMilestoneStatus =
   | "achieved"
   | "cancelled";
 
+export type CompanyOsAggressionLevel = "conservative" | "calibrated" | "aggressive";
+
+export interface CompanyOsCulture {
+  operatingModel: string;
+  aggressionLevel: CompanyOsAggressionLevel;
+  currentBottleneck: string;
+  pivotMandate: string;
+  principles: string[];
+  evidenceStandard: string;
+  killCriteriaDefault: string;
+  barRaiserSlug: string;
+  barRaiserProtocol: string[];
+}
+
 export interface CompanyOsCompanyRow {
   id: string;
   slug: string;
@@ -39,6 +53,7 @@ export interface CompanyOsCompanyRow {
   mission: string;
   kpis_json: string;
   guardrails_json: string;
+  culture_json?: string;
   briefing_hour: string;
   timezone: string;
   status: "active" | "paused";
@@ -647,6 +662,7 @@ function ensureBaseSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_bot_threads_company ON bot_threads(company_id, agent_slug);
   `);
 
+  ensureColumn(db, "companies", "culture_json", "TEXT NOT NULL DEFAULT '{}'");
   ensureColumn(db, "agents", "behavior_rules_json", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, "agents", "golden_examples_json", "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(db, "agents", "anti_patterns_json", "TEXT NOT NULL DEFAULT '[]'");
@@ -1158,12 +1174,39 @@ export function getCompanyOverview(companySlugOrId: string) {
       threadBindings.find((b) => b.agentSlug === "__main__") ??
       null;
     const health = computeHealth(db, company);
+    const culture = parseCompanyCulture(company.culture_json);
+    const barRaiserAgent =
+      agents.find((a) => a.slug === culture.barRaiserSlug) ??
+      agents.find((a) => a.slug === "bar-raiser") ??
+      null;
+    const barRaiserCritiquesRow = barRaiserAgent
+      ? (db
+          .prepare(
+            `SELECT COUNT(*) AS cnt FROM debate_entries de
+             JOIN debates d ON d.id = de.debate_id
+             WHERE d.company_id = ? AND de.agent_slug = ?`,
+          )
+          .get(company.id, barRaiserAgent.slug) as { cnt: number })
+      : { cnt: 0 };
+    const revisionsRow = db
+      .prepare("SELECT COALESCE(SUM(revision_count), 0) AS total FROM tasks WHERE company_id = ?")
+      .get(company.id) as { total: number };
 
     return {
       company: {
         ...company,
         kpis: safeJsonParse<string[]>(company.kpis_json, []),
         guardrailsList: safeJsonParse<string[]>(company.guardrails_json, []),
+      },
+      culture,
+      barRaiserStats: {
+        active: Boolean(barRaiserAgent && barRaiserAgent.status === "active"),
+        agentSlug: barRaiserAgent?.slug ?? culture.barRaiserSlug,
+        agentName: barRaiserAgent?.name ?? null,
+        provider: barRaiserAgent?.provider ?? null,
+        model: barRaiserAgent?.model ?? null,
+        critiquesCount: barRaiserCritiquesRow.cnt,
+        revisionsTriggered: revisionsRow.total,
       },
       health,
       connectors: getConnectorStatuses(company.slug),
@@ -1938,5 +1981,124 @@ export function unbindBotThread(companySlugOrId: string, threadId: string) {
       threadId,
     );
     return { ok: true, threadId };
+  });
+}
+
+const DEFAULT_COMPANY_CULTURE: CompanyOsCulture = {
+  operatingModel: "High-Agency Results-Based Team ($150K-$250K/yr Standard)",
+  aggressionLevel: "calibrated",
+  currentBottleneck: "",
+  pivotMandate:
+    "Si la matemática real demuestra que la estrategia actual no alcanza la meta a tiempo, tienes obligación de proponer APAGAR, MATAR o REEMPLAZAR lo que no funciona, siempre con evidencia verificada, reemplazo superior, criterio de muerte 48-72h y bloque binario OK/NO para el CEO.",
+  principles: [
+    "Ingeniería inversa desde el resultado final (cero métricas de vanidad).",
+    "Ley del Único Cuello de Botella: atacar la restricción #1 y congelar trabajo cosmético.",
+    "Verdad radical ponderada por evidencia: toda cifra cita fuente o va marcada [HIPÓTESIS].",
+    "Replace-Before-Kill + Kill Criteria 48-72h en cada experimento o campaña.",
+    "Disagree & Commit: debate duro con el Bar Raiser hasta Ronda 4, luego ejecución total.",
+  ],
+  evidenceStandard:
+    "Prohibido inventar cifras, contactos, métricas o resultados. Todo número cita archivo/JSON/conector; toda estimación va etiquetada [HIPÓTESIS].",
+  killCriteriaDefault:
+    "Todo experimento, campaña o sprint nace con umbral cuantitativo de corte a 48-72h.",
+  barRaiserSlug: "bar-raiser",
+  barRaiserProtocol: [
+    "Ronda 2 obligatoria (cross-family Red-Team): auditar matemática del embudo, contradicciones y vacas sagradas.",
+    "Keeper Test antes de cerrar tareas: rechazar (needs_revision) si hay relleno, humo o falta de pruebas.",
+    "Candado anti-parálisis: prohibido destruir sin proponer reemplazo superior + Kill Criterion 48-72h + OK/NO.",
+  ],
+};
+
+function parseCompanyCulture(raw: string | null | undefined): CompanyOsCulture {
+  const parsed = safeJsonParse<Partial<CompanyOsCulture>>(raw, {});
+  const level: CompanyOsAggressionLevel =
+    parsed.aggressionLevel === "conservative" ||
+    parsed.aggressionLevel === "calibrated" ||
+    parsed.aggressionLevel === "aggressive"
+      ? parsed.aggressionLevel
+      : DEFAULT_COMPANY_CULTURE.aggressionLevel;
+  return {
+    operatingModel:
+      typeof parsed.operatingModel === "string" && parsed.operatingModel.trim()
+        ? parsed.operatingModel.trim()
+        : DEFAULT_COMPANY_CULTURE.operatingModel,
+    aggressionLevel: level,
+    currentBottleneck:
+      typeof parsed.currentBottleneck === "string" ? parsed.currentBottleneck.trim() : "",
+    pivotMandate:
+      typeof parsed.pivotMandate === "string" && parsed.pivotMandate.trim()
+        ? parsed.pivotMandate.trim()
+        : DEFAULT_COMPANY_CULTURE.pivotMandate,
+    principles:
+      Array.isArray(parsed.principles) && parsed.principles.length > 0
+        ? parsed.principles.map((p) => String(p).trim()).filter(Boolean)
+        : [...DEFAULT_COMPANY_CULTURE.principles],
+    evidenceStandard:
+      typeof parsed.evidenceStandard === "string" && parsed.evidenceStandard.trim()
+        ? parsed.evidenceStandard.trim()
+        : DEFAULT_COMPANY_CULTURE.evidenceStandard,
+    killCriteriaDefault:
+      typeof parsed.killCriteriaDefault === "string" && parsed.killCriteriaDefault.trim()
+        ? parsed.killCriteriaDefault.trim()
+        : DEFAULT_COMPANY_CULTURE.killCriteriaDefault,
+    barRaiserSlug:
+      typeof parsed.barRaiserSlug === "string" && parsed.barRaiserSlug.trim()
+        ? parsed.barRaiserSlug.trim()
+        : DEFAULT_COMPANY_CULTURE.barRaiserSlug,
+    barRaiserProtocol:
+      Array.isArray(parsed.barRaiserProtocol) && parsed.barRaiserProtocol.length > 0
+        ? parsed.barRaiserProtocol.map((p) => String(p).trim()).filter(Boolean)
+        : [...DEFAULT_COMPANY_CULTURE.barRaiserProtocol],
+  };
+}
+
+export function updateCompanyCulture(
+  companySlugOrId: string,
+  patch: Partial<CompanyOsCulture>,
+): CompanyOsCulture {
+  return withCompanyOsDb((db) => {
+    const company = resolveCompany(db, companySlugOrId);
+    const current = parseCompanyCulture(company.culture_json);
+    const next: CompanyOsCulture = {
+      operatingModel:
+        patch.operatingModel !== undefined ? patch.operatingModel.trim() : current.operatingModel,
+      aggressionLevel:
+        patch.aggressionLevel === "conservative" ||
+        patch.aggressionLevel === "calibrated" ||
+        patch.aggressionLevel === "aggressive"
+          ? patch.aggressionLevel
+          : current.aggressionLevel,
+      currentBottleneck:
+        patch.currentBottleneck !== undefined
+          ? patch.currentBottleneck.trim()
+          : current.currentBottleneck,
+      pivotMandate:
+        patch.pivotMandate !== undefined ? patch.pivotMandate.trim() : current.pivotMandate,
+      principles:
+        patch.principles !== undefined
+          ? patch.principles.map((p) => String(p).trim()).filter(Boolean)
+          : current.principles,
+      evidenceStandard:
+        patch.evidenceStandard !== undefined
+          ? patch.evidenceStandard.trim()
+          : current.evidenceStandard,
+      killCriteriaDefault:
+        patch.killCriteriaDefault !== undefined
+          ? patch.killCriteriaDefault.trim()
+          : current.killCriteriaDefault,
+      barRaiserSlug:
+        patch.barRaiserSlug !== undefined ? patch.barRaiserSlug.trim() : current.barRaiserSlug,
+      barRaiserProtocol:
+        patch.barRaiserProtocol !== undefined
+          ? patch.barRaiserProtocol.map((p) => String(p).trim()).filter(Boolean)
+          : current.barRaiserProtocol,
+    };
+    const now = nowIso();
+    db.prepare("UPDATE companies SET culture_json = ?, updated_at = ? WHERE id = ?").run(
+      JSON.stringify(next),
+      now,
+      company.id,
+    );
+    return next;
   });
 }

@@ -148,6 +148,12 @@ function dispatchCompanyOsSync(
       return jsonOk(CompanyOsDb.getCompanyOverview(company));
     }
 
+    if (method === "PATCH" && resource === "culture" && segments.length === 3) {
+      return jsonOk(
+        CompanyOsDb.updateCompanyCulture(company, body as Partial<CompanyOsDb.CompanyOsCulture>),
+      );
+    }
+
     if (resource === "bots") {
       if (method === "POST" && segments.length === 3) {
         if (

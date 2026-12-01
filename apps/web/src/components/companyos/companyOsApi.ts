@@ -157,6 +157,20 @@ export interface CompanyOsDebate {
   }>;
 }
 
+export type CompanyOsAggressionLevel = "conservative" | "calibrated" | "aggressive";
+
+export interface CompanyOsCulture {
+  operatingModel: string;
+  aggressionLevel: CompanyOsAggressionLevel;
+  currentBottleneck: string;
+  pivotMandate: string;
+  principles: string[];
+  evidenceStandard: string;
+  killCriteriaDefault: string;
+  barRaiserSlug: string;
+  barRaiserProtocol: string[];
+}
+
 export interface CompanyOsOverview {
   company: {
     id: string;
@@ -169,6 +183,16 @@ export interface CompanyOsOverview {
     status: "active" | "paused";
     kpis: string[];
     guardrailsList: string[];
+  };
+  culture?: CompanyOsCulture;
+  barRaiserStats?: {
+    active: boolean;
+    agentSlug: string;
+    agentName: string | null;
+    provider: string | null;
+    model: string | null;
+    critiquesCount: number;
+    revisionsTriggered: number;
   };
   health: CompanyOsPortfolioItem["health"];
   connectors: Record<string, { configured: boolean }>;
@@ -295,6 +319,12 @@ export const companyOsApi = {
 
   getOverview: (company: string) =>
     companyOsFetch<CompanyOsOverview>(`/companies/${encodeURIComponent(company)}/overview`),
+
+  updateCulture: (company: string, patch: Partial<CompanyOsCulture>) =>
+    companyOsFetch<CompanyOsCulture>(`/companies/${encodeURIComponent(company)}/culture`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
 
   inspectBot: (company: string, agent: string) =>
     companyOsFetch<CompanyOsBotInspection>(

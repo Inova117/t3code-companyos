@@ -109,8 +109,27 @@ describe("CompanyOsDb (native T3 server integration)", () => {
       agentSlug: "growth-ads",
     });
 
+    CompanyOsDb.hireBot("acme-corp", {
+      slug: "bar-raiser",
+      name: "Bar Raiser Red-Team",
+      role: "Estándar y Veto de Calidad",
+      provider: "claudeAgent",
+      model: "claude-opus-5-5",
+    });
+
+    const savedCulture = CompanyOsDb.updateCompanyCulture("acme-corp", {
+      operatingModel: "Performance Agency ($200K/yr Standard)",
+      aggressionLevel: "calibrated",
+      currentBottleneck: "Conversión lead->visita en 4%",
+      principles: ["Ingeniería inversa", "Replace-Before-Kill en 72h"],
+    });
+    expect(savedCulture.currentBottleneck).toBe("Conversión lead->visita en 4%");
+
     const overview = CompanyOsDb.getCompanyOverview("acme-corp");
-    expect(overview.agents.length).toBe(2);
+    expect(overview.agents.length).toBe(3);
+    expect(overview.culture.operatingModel).toContain("$200K/yr");
+    expect(overview.barRaiserStats.active).toBe(true);
+    expect(overview.barRaiserStats.model).toBe("claude-opus-5-5");
     expect(overview.guardrails.length).toBe(1);
     expect(overview.milestones[0]?.status).toBe("achieved");
     expect(overview.mainThreadId).toBe("thread-main-1");
