@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- CompanyOS Studio is authored natively in Spanish for this fork */
 import { useEffect, useState } from "react";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   AlertTriangleIcon,
   BotIcon,
@@ -8,7 +9,6 @@ import {
   CheckCircle2Icon,
   CheckIcon,
   FlameIcon,
-  MessageSquareIcon,
   PinIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -19,17 +19,25 @@ import {
   XIcon,
 } from "lucide-react";
 
+import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { cn } from "../../lib/utils";
+import { useProjects } from "../../state/entities";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { CompanyOsBotEditor } from "./CompanyOsBotEditor";
 import { CompanyOsCulturePanel } from "./CompanyOsCulturePanel";
-import { notifyCompanyOsUpdated } from "./companyOsSidebarUtils";
+import { CompanyOsWarRoomGroup } from "./CompanyOsWarRoomGroup";
+import {
+  buildLiveWarRoomDebatePrompt,
+  matchProjectToCompanySlug,
+  notifyCompanyOsUpdated,
+} from "./companyOsSidebarUtils";
 import {
   companyOsApi,
   type CompanyOsBotInspection,
+  type CompanyOsDebate,
   type CompanyOsGuardrail,
   type CompanyOsMemoryEntry,
   type CompanyOsOverview,
@@ -124,9 +132,8 @@ export function CompanyOsStudioPage({
   const [newMemContent, setNewMemContent] = useState("");
   const [newMemPinned, setNewMemPinned] = useState(true);
 
-  const [channelName, setChannelName] = useState("general");
-  const [channelText, setChannelText] = useState("");
-
+  const projects = useProjects();
+  const { handleNewThread } = useHandleNewThread();
   const [newGrPattern, setNewGrPattern] = useState("");
   const [newGrPolicy, setNewGrPolicy] = useState<CompanyOsGuardrail["policy"]>("require_ceo");
   const [newGrReason, setNewGrReason] = useState("");
@@ -378,19 +385,24 @@ export function CompanyOsStudioPage({
     }
   };
 
-  const handlePostChannel = async () => {
-    if (!selectedCompany || !channelText.trim()) return;
-    try {
-      await companyOsApi.postChannel(selectedCompany, {
-        channel: channelName.trim() || "general",
-        fromAgent: "ceo",
-        content: channelText.trim(),
-      });
-      setChannelText("");
-      await refreshCompanyData(selectedCompany, null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+  const handleLaunchLiveDebate = async (debate: CompanyOsDebate) => {
+    if (!overview || !portfolio) return;
+    const matched =
+      projects.find(
+        (p) => matchProjectToCompanySlug(p, portfolio.companies) === overview.company.slug,
+      ) ??
+      projects.find((p) => matchProjectToCompanySlug(p, portfolio.companies) === "__hq__") ??
+      null;
+    if (!matched) {
+      setError("No se encontró un proyecto vinculado para lanzar el debate en vivo.");
+      return;
     }
+    const prompt = buildLiveWarRoomDebatePrompt(
+      overview.company.slug,
+      overview.company.name,
+      debate,
+    );
+    await handleNewThread(scopeProjectRef(matched.environmentId, matched.id), { prompt });
   };
 
   const handleSaveGuardrail = async () => {
@@ -1081,106 +1093,18 @@ export function CompanyOsStudioPage({
                 </div>
               ) : null}
 
-              {/* WAR-ROOM & CHANNELS TAB */}
+              {/* WAR-ROOM & GROUP CHANNELS TAB */}
               {activeTab === "warroom" ? (
-                <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-                  <div className="flex flex-col gap-3">
-                    <h3 className="text-sm font-semibold">
-                      Debates War-Room ({overview.debates.length})
-                    </h3>
-                    {overview.debates.length === 0 ? (
-                      <div className="rounded-lg border border-dashed border-border p-6 text-xs text-muted-foreground">
-                        Sin debates todavía. Cuando un milestone entre en riesgo, el Gerente abrirá
-                        un War-Room Propuesta vs Red-Team aquí.
-                      </div>
-                    ) : (
-                      overview.debates.map((d) => (
-                        <div
-                          key={d.id}
-                          className="flex flex-col gap-2 rounded-lg border border-border bg-card p-4"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-semibold">{d.topic}</span>
-                            <Badge variant={d.status === "converged" ? "success" : "info"}>
-                              {d.status} · R{d.current_round}/{d.max_rounds}
-                            </Badge>
-                          </div>
-                          <p className="text-xs text-muted-foreground">{d.question}</p>
-                          {d.entries.slice(-4).map((e) => (
-                            <div
-                              key={e.id}
-                              className="rounded-md border border-border/60 p-2 text-xs"
-                            >
-                              <div className="mb-1 flex items-center gap-1.5">
-                                <Badge size="sm" variant="outline">
-                                  {e.agent_slug}
-                                </Badge>
-                                <Badge size="sm" variant="secondary">
-                                  {e.stance}
-                                </Badge>
-                                <span className="text-muted-foreground">R{e.round}</span>
-                              </div>
-                              <p>{e.content}</p>
-                            </div>
-                          ))}
-                          {d.decision_summary ? (
-                            <div className="rounded-md bg-accent/50 p-2 text-xs">
-                              <b>Decisión:</b> {d.decision_summary}
-                            </div>
-                          ) : null}
-                        </div>
-                      ))
-                    )}
-                  </div>
-
-                  <div className="flex flex-col gap-3">
-                    <h3 className="flex items-center gap-1.5 text-sm font-semibold">
-                      <MessageSquareIcon className="size-4" />
-                      Canales internos del equipo
-                    </h3>
-                    <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-4">
-                      <div className="flex max-h-80 flex-col gap-2 overflow-y-auto">
-                        {overview.recentChannelMessages.length === 0 ? (
-                          <p className="text-xs text-muted-foreground">Sin mensajes todavía.</p>
-                        ) : (
-                          overview.recentChannelMessages.map((msg) => (
-                            <div
-                              key={msg.id}
-                              className="rounded-md border border-border/60 p-2 text-xs"
-                            >
-                              <div className="flex items-center gap-1.5 font-medium">
-                                <Badge size="sm" variant="outline">
-                                  #{msg.channel}
-                                </Badge>
-                                <span>{msg.from_agent_slug}</span>
-                              </div>
-                              <p className="mt-1 text-foreground">{msg.content}</p>
-                            </div>
-                          ))
-                        )}
-                      </div>
-                      <div className="mt-2 flex gap-2 border-t border-border pt-2">
-                        <Input
-                          className="w-28 shrink-0"
-                          placeholder="canal"
-                          value={channelName}
-                          onChange={(e) => setChannelName(e.currentTarget.value)}
-                        />
-                        <Input
-                          placeholder="Publicar mensaje como CEO..."
-                          value={channelText}
-                          onChange={(e) => setChannelText(e.currentTarget.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") void handlePostChannel();
-                          }}
-                        />
-                        <Button size="sm" onClick={() => void handlePostChannel()}>
-                          Enviar
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                <CompanyOsWarRoomGroup
+                  key={overview.company.slug}
+                  overview={overview}
+                  onRefresh={async () => {
+                    if (selectedCompany) {
+                      await refreshCompanyData(selectedCompany, null);
+                    }
+                  }}
+                  onLaunchLiveDebate={handleLaunchLiveDebate}
+                />
               ) : null}
 
               {/* CULTURE & BAR RAISER TAB */}

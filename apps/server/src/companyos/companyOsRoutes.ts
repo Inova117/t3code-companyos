@@ -139,6 +139,27 @@ function dispatchCompanyOsSync(
     );
   }
 
+  // /api/companyos/debates/:id/entries
+  if (
+    method === "POST" &&
+    segments.length === 3 &&
+    segments[0] === "debates" &&
+    segments[2] === "entries"
+  ) {
+    if (typeof body.content !== "string" || !body.content.trim()) {
+      return jsonErr("content is required.", 400);
+    }
+    return jsonOk(
+      CompanyOsDb.postDebateEntry(segments[1]!, {
+        agentSlug: typeof body.agentSlug === "string" ? body.agentSlug : "ceo",
+        stance: typeof body.stance === "string" ? body.stance : "proposal",
+        content: body.content,
+        round: typeof body.round === "number" ? body.round : undefined,
+      }),
+      201,
+    );
+  }
+
   // /api/companyos/companies/:company/...
   if (segments[0] === "companies" && segments.length >= 3) {
     const company = segments[1]!;
@@ -263,6 +284,20 @@ function dispatchCompanyOsSync(
           fromAgent: typeof body.fromAgent === "string" ? body.fromAgent : "ceo",
           content: body.content,
           mentions: Array.isArray(body.mentions) ? body.mentions.map(String) : [],
+        }),
+        201,
+      );
+    }
+
+    if (resource === "debates" && method === "POST" && segments.length === 3) {
+      if (typeof body.topic !== "string" || typeof body.question !== "string") {
+        return jsonErr("topic and question are required.", 400);
+      }
+      return jsonOk(
+        CompanyOsDb.startDebate(company, {
+          topic: body.topic,
+          question: body.question,
+          maxRounds: typeof body.maxRounds === "number" ? body.maxRounds : 4,
         }),
         201,
       );

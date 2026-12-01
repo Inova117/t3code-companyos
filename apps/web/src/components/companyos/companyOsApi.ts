@@ -470,6 +470,21 @@ export const companyOsApi = {
       body: JSON.stringify(input),
     }),
 
+  startDebate: (company: string, input: { topic: string; question: string; maxRounds?: number }) =>
+    companyOsFetch<CompanyOsDebate>(`/companies/${encodeURIComponent(company)}/debates`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  postDebateEntry: (
+    debateId: string,
+    input: { agentSlug?: string; stance?: string; content: string; round?: number },
+  ) =>
+    companyOsFetch(`/debates/${encodeURIComponent(debateId)}/entries`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
   createTask: (
     company: string,
     input: {

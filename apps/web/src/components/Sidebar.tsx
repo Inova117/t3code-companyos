@@ -269,10 +269,12 @@ import {
   CompanyOsSidebarTabs,
   useCompanyOsPortfolioSummary,
 } from "./companyos/CompanyOsSidebarTabs";
+import { companyOsApi } from "./companyos/companyOsApi";
 import { CompanyOsSidebarPanel } from "./companyos/CompanyOsSidebarPanel";
 import {
   COMPANYOS_SIDEBAR_TAB_STORAGE_KEY,
-  isCompanyOsHqProject,
+  isCompanyOsProject,
+  notifyCompanyOsUpdated,
   shouldHideThreadFromChatsTab,
   type SidebarModeTab,
 } from "./companyos/companyOsSidebarUtils";
@@ -1168,6 +1170,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const currentPathname = useLocation({ select: (location) => location.pathname });
   const {
     portfolio: companyOsPortfolio,
+    companyWorkspacePaths,
     boundThreadIds: companyOsBoundThreadIds,
     alertCount: companyOsAlertCount,
     botCount: companyOsBotCount,
@@ -1194,23 +1197,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       void router.navigate({ to: "/" });
     }
   };
-  const companyOsHqProjectKeys = new Set(
+  const companyOsProjectKeys = new Set(
     projects
-      .filter((project) => isCompanyOsHqProject(project))
+      .filter((project) => isCompanyOsProject(project, companyWorkspacePaths))
       .map((project) => `${project.environmentId}:${project.id}`),
   );
+  const companyOsProjectGroupKeys = new Set(
+    projectGroups
+      .filter((group) =>
+        group.memberProjectRefs.some((ref) =>
+          companyOsProjectKeys.has(`${ref.environmentId}:${ref.projectId}`),
+        ),
+      )
+      .map((group) => group.projectKey),
+  );
+  const chatsLookupProjectScopeItems =
+    companyOsProjectGroupKeys.size === 0
+      ? lookupProjectScopeItems
+      : lookupProjectScopeItems.filter((item) => !companyOsProjectGroupKeys.has(item.value));
   const companyOsBoundThreadIdSet = new Set(companyOsBoundThreadIds);
   const threads = useQuietThreadShells();
   const nonCompanyOsThreads =
-    companyOsHqProjectKeys.size === 0 && companyOsBoundThreadIdSet.size === 0
+    companyOsProjectKeys.size === 0 && companyOsBoundThreadIdSet.size === 0
       ? threads
       : threads.filter(
           (thread) =>
-            !shouldHideThreadFromChatsTab(
-              thread,
-              companyOsHqProjectKeys,
-              companyOsBoundThreadIdSet,
-            ),
+            !shouldHideThreadFromChatsTab(thread, companyOsProjectKeys, companyOsBoundThreadIdSet),
         );
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
@@ -1273,7 +1285,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
   // Pinning from a row keeps rows in place while the menu is open.
   const projectScopeItems = useOrderWhileOpen(
-    lookupProjectScopeItems,
+    chatsLookupProjectScopeItems,
     (item) => item.value,
     projectScopeMenuState.open,
   );
@@ -1465,10 +1477,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeRowThreadKey,
     departingThreadKey,
     folderGroups: boringSidebarEnabled
-      ? scopedProjectGroups.length === 0
-        ? // An archived project keeps a folder for its active threads, below the rest.
-          [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
-        : scopedProjectGroups
+      ? (scopedProjectGroups.length === 0
+          ? // An archived project keeps a folder for its active threads, below the rest.
+            [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
+          : scopedProjectGroups
+        ).filter((group) => !companyOsProjectGroupKeys.has(group.projectKey))
       : null,
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
@@ -3196,6 +3209,49 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+  const handleDeleteBotSidebarThread = async (
+    thread: EnvironmentThreadShell,
+    companySlug: string | null,
+  ) => {
+    const api = readLocalApi();
+    if (confirmThreadDelete) {
+      if (api) {
+        const confirmed = await settlePromise(() =>
+          api.dialogs.confirm(
+            [
+              gt('Delete thread "{title}"?', { title: thread.title }),
+              gt("This permanently clears conversation history for this thread."),
+            ].join("\n"),
+            { variant: "destructive" },
+          ),
+        );
+        if (confirmed._tag === "Failure" || !confirmed.value) return;
+      } else if (!window.confirm(gt('Delete thread "{title}"?', { title: thread.title }))) {
+        return;
+      }
+    }
+    const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+    const result = await deleteThread(threadRef);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt("Failed to delete thread"),
+          description: thrownErrorMessage(error, messages) ?? gt("An error occurred."),
+        }),
+      );
+      return;
+    }
+    if (companySlug) {
+      try {
+        await companyOsApi.unbindThread(companySlug, thread.id);
+        notifyCompanyOsUpdated();
+      } catch {
+        // Ignore transient unbind error after thread deletion.
+      }
+    }
+  };
   if (effectiveSidebarModeTab === "bots") {
     return (
       <SidebarFolderDrop>
@@ -3213,6 +3269,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           activeThreadKey={routeThreadKey}
           onSelectThread={navigateToThread}
           onNewThread={handleNewThread}
+          onDeleteThread={handleDeleteBotSidebarThread}
           onCloseMobile={() => {
             if (isMobile) setOpenMobile(false);
           }}

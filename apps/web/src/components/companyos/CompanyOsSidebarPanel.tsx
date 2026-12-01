@@ -18,6 +18,8 @@ import {
   PlusIcon,
   RefreshCwIcon,
   Settings2Icon,
+  SwordsIcon,
+  Trash2Icon,
 } from "lucide-react";
 
 import type { NewThreadHandler } from "../../hooks/useHandleNewThread";
@@ -66,6 +68,7 @@ export function CompanyOsSidebarPanel({
   activeThreadKey,
   onSelectThread,
   onNewThread,
+  onDeleteThread,
   onCloseMobile,
 }: {
   portfolio: CompanyOsPortfolio | null;
@@ -74,6 +77,7 @@ export function CompanyOsSidebarPanel({
   activeThreadKey: string | null;
   onSelectThread: (threadRef: ScopedThreadRef) => void;
   onNewThread: NewThreadHandler;
+  onDeleteThread: (thread: EnvironmentThreadShell, companySlug: string | null) => Promise<void>;
   onCloseMobile: () => void;
 }) {
   const navigate = useNavigate();
@@ -81,6 +85,7 @@ export function CompanyOsSidebarPanel({
   const searchParams = new URLSearchParams(location.searchStr);
   const urlCompany = searchParams.get("company");
   const urlBot = searchParams.get("bot");
+  const urlTab = searchParams.get("tab");
   const isOnStudio = location.pathname === "/companyos";
 
   const companies = portfolio?.companies ?? [];
@@ -307,7 +312,15 @@ export function CompanyOsSidebarPanel({
     setCollapsedBots((prev) => ({ ...prev, [botSlug]: !prev[botSlug] }));
   };
 
+  const openNewGeneralChatInCompany = async () => {
+    if (!companyProject) return;
+    onCloseMobile();
+    setOtherChatsOpen(true);
+    await onNewThread(scopeProjectRef(companyProject.environmentId, companyProject.id));
+  };
+
   const pendingApprovalsCount = activeOverview?.pendingApprovals.length ?? 0;
+  const openDebatesCount = activeOverview?.debates.filter((d) => d.status === "open").length ?? 0;
   const isMainChatActive =
     mainThread !== null && activeThreadKey === `${mainThread.environmentId}:${mainThread.id}`;
   const isMainChatRunning =
@@ -433,10 +446,33 @@ export function CompanyOsSidebarPanel({
 
             <button
               type="button"
+              onClick={() => openStudio({ tab: "warroom" })}
+              className={cn(
+                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
+                isOnStudio && urlTab === "warroom"
+                  ? "bg-accent font-medium text-foreground"
+                  : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+              )}
+            >
+              <SwordsIcon className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">Sala de Debate (Grupo)</span>
+              {openDebatesCount > 0 ? (
+                <span className="rounded-full bg-warning-surface px-1.5 text-3xs font-medium text-warning-foreground">
+                  {openDebatesCount}
+                </span>
+              ) : activeOverview && activeOverview.debates.length > 0 ? (
+                <span className="text-3xs text-muted-foreground">
+                  {activeOverview.debates.length}
+                </span>
+              ) : null}
+            </button>
+
+            <button
+              type="button"
               onClick={() => openStudio({ tab: "bots" })}
               className={cn(
                 "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
-                isOnStudio && !urlBot
+                isOnStudio && !urlBot && urlTab !== "warroom"
                   ? "bg-accent font-medium text-foreground"
                   : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
               )}
@@ -610,6 +646,21 @@ export function CompanyOsSidebarPanel({
                                   </button>
                                 }
                               />
+                              <SharedTooltipTrigger
+                                label="Borrar conversación"
+                                render={
+                                  <button
+                                    type="button"
+                                    aria-label="Borrar conversación"
+                                    onClick={() =>
+                                      void onDeleteThread(thread, effectiveCompanySlug)
+                                    }
+                                    className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 hover:bg-destructive/15 hover:text-destructive group-hover/thread:opacity-100"
+                                  >
+                                    <Trash2Icon className="size-3" />
+                                  </button>
+                                }
+                              />
                             </div>
                           );
                         })}
@@ -622,25 +673,42 @@ export function CompanyOsSidebarPanel({
           </div>
         ) : null}
 
-        {/* 4. Otros chats de esta empresa sin bot asignado (colapsado por defecto) */}
-        {unassignedCompanyThreads.length > 0 ? (
+        {/* 4. Otros chats de esta empresa sin bot asignado */}
+        {effectiveCompanySlug && (unassignedCompanyThreads.length > 0 || companyProject) ? (
           <div className="space-y-1 border-t border-border/50 pt-2">
-            <button
-              type="button"
-              onClick={() => setOtherChatsOpen((open) => !open)}
-              className="flex w-full items-center gap-1.5 px-1 py-0.5 text-left text-2xs font-medium text-muted-foreground hover:text-foreground"
-            >
-              {otherChatsOpen ? (
-                <ChevronDownIcon className="size-3 shrink-0" />
-              ) : (
-                <ChevronRightIcon className="size-3 shrink-0" />
-              )}
-              <span className="uppercase tracking-wide">
-                Otros chats ({unassignedCompanyThreads.length})
-              </span>
-            </button>
+            <div className="flex items-center justify-between gap-1 px-1">
+              <button
+                type="button"
+                onClick={() => setOtherChatsOpen((open) => !open)}
+                className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5 text-left text-2xs font-medium text-muted-foreground hover:text-foreground"
+              >
+                {otherChatsOpen ? (
+                  <ChevronDownIcon className="size-3 shrink-0" />
+                ) : (
+                  <ChevronRightIcon className="size-3 shrink-0" />
+                )}
+                <span className="truncate uppercase tracking-wide">
+                  Otros chats ({unassignedCompanyThreads.length})
+                </span>
+              </button>
+              {companyProject ? (
+                <SharedTooltipTrigger
+                  label={`Nuevo chat en ${activeCompanyItem?.company.name ?? effectiveCompanySlug}`}
+                  render={
+                    <button
+                      type="button"
+                      aria-label="Nuevo chat en empresa"
+                      onClick={() => void openNewGeneralChatInCompany()}
+                      className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                      <PlusIcon className="size-3.5" />
+                    </button>
+                  }
+                />
+              ) : null}
+            </div>
 
-            {otherChatsOpen ? (
+            {otherChatsOpen && unassignedCompanyThreads.length > 0 ? (
               <div className="space-y-0.5 pl-1">
                 {unassignedCompanyThreads.slice(0, 25).map((thread) => {
                   const key = `${thread.environmentId}:${thread.id}`;
@@ -675,6 +743,19 @@ export function CompanyOsSidebarPanel({
                             className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 hover:bg-background hover:text-foreground group-hover/other:opacity-100"
                           >
                             <PinIcon className="size-3" />
+                          </button>
+                        }
+                      />
+                      <SharedTooltipTrigger
+                        label="Borrar conversación"
+                        render={
+                          <button
+                            type="button"
+                            aria-label="Borrar conversación"
+                            onClick={() => void onDeleteThread(thread, effectiveCompanySlug)}
+                            className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 hover:bg-destructive/15 hover:text-destructive group-hover/other:opacity-100"
+                          >
+                            <Trash2Icon className="size-3" />
                           </button>
                         }
                       />

@@ -1984,6 +1984,88 @@ export function unbindBotThread(companySlugOrId: string, threadId: string) {
   });
 }
 
+export function startDebate(
+  companySlugOrId: string,
+  input: { topic: string; question: string; maxRounds?: number | undefined },
+) {
+  return withCompanyOsDb((db) => {
+    const company = resolveCompany(db, companySlugOrId);
+    const topic = input.topic.trim();
+    const question = input.question.trim();
+    if (!topic || !question) {
+      throw new Error("topic and question are required.");
+    }
+    const maxRounds = Math.min(5, Math.max(1, Math.round(input.maxRounds ?? 4)));
+    const id = randomUUID();
+    const now = nowIso();
+    db.prepare(
+      `INSERT INTO debates (id, company_id, topic, question, status, max_rounds, current_round, created_at)
+       VALUES (?, ?, ?, ?, 'open', ?, 1, ?)`,
+    ).run(id, company.id, topic, question, maxRounds, now);
+    return {
+      id,
+      company_id: company.id,
+      topic,
+      question,
+      status: "open",
+      max_rounds: maxRounds,
+      current_round: 1,
+      decision_summary: null,
+      dissenting_notes: null,
+      created_at: now,
+      entries: [],
+    };
+  });
+}
+
+export function postDebateEntry(
+  debateId: string,
+  input: {
+    agentSlug?: string | undefined;
+    stance?: string | undefined;
+    content: string;
+    round?: number | undefined;
+  },
+) {
+  return withCompanyOsDb((db) => {
+    const debate = db.prepare("SELECT * FROM debates WHERE id = ?").get(debateId) as
+      | DebateRow
+      | undefined;
+    if (!debate) {
+      throw new Error(`Debate not found: ${debateId}`);
+    }
+    const content = input.content.trim();
+    if (!content) {
+      throw new Error("content is required.");
+    }
+    const agentSlug = (input.agentSlug?.trim() || "ceo").toLowerCase();
+    const stance = input.stance?.trim() || (agentSlug === "ceo" ? "proposal" : "critique");
+    const round = Math.min(
+      debate.max_rounds,
+      Math.max(1, Math.round(input.round ?? debate.current_round ?? 1)),
+    );
+    const id = randomUUID();
+    const now = nowIso();
+    db.prepare(
+      `INSERT INTO debate_entries (id, debate_id, round, agent_id, agent_slug, stance, content, evidence_refs_json, confidence, created_at)
+       VALUES (?, ?, ?, NULL, ?, ?, ?, '[]', 1.0, ?)`,
+    ).run(id, debate.id, round, agentSlug, stance, content, now);
+    if (round > debate.current_round) {
+      db.prepare("UPDATE debates SET current_round = ? WHERE id = ?").run(round, debate.id);
+    }
+    return {
+      id,
+      debate_id: debate.id,
+      round,
+      agent_slug: agentSlug,
+      stance,
+      content,
+      confidence: 1.0,
+      created_at: now,
+    };
+  });
+}
+
 const DEFAULT_COMPANY_CULTURE: CompanyOsCulture = {
   operatingModel: "High-Agency Results-Based Team ($150K-$250K/yr Standard)",
   aggressionLevel: "calibrated",

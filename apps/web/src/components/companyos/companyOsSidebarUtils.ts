@@ -44,21 +44,42 @@ export function isCompanyOsProject(
     return true;
   }
   const root = normalizeWorkspacePath(project.workspaceRoot);
-  if (/companyos/i.test(project.title)) {
-    return true;
-  }
   return companyWorkspacePaths.some((companyPath) => pathsMatchOrNested(root, companyPath));
 }
 
 export function shouldHideThreadFromChatsTab(
   thread: { readonly id: string; readonly environmentId: string; readonly projectId: string },
-  hqProjectKeys: ReadonlySet<string>,
+  hiddenProjectKeys: ReadonlySet<string>,
   boundThreadIds: ReadonlySet<string>,
 ): boolean {
   if (boundThreadIds.has(thread.id)) {
     return true;
   }
-  return hqProjectKeys.has(`${thread.environmentId}:${thread.projectId}`);
+  return hiddenProjectKeys.has(`${thread.environmentId}:${thread.projectId}`);
+}
+
+export function buildLiveWarRoomDebatePrompt(
+  companySlug: string,
+  companyName: string,
+  debate: {
+    readonly id: string;
+    readonly topic: string;
+    readonly question: string;
+    readonly max_rounds: number;
+  },
+): string {
+  return [
+    `WAR-ROOM GRUPAL EN VIVO PARA "${companyName}" (${companySlug}) · Debate ID: \`${debate.id}\`.`,
+    `Tema: **${debate.topic}**`,
+    `Pregunta central: ${debate.question}`,
+    ``,
+    `Ejecuta las ${debate.max_rounds} rondas reales escribiendo CADA intervención en vivo con \`debate_post({ debate_id: "${debate.id}", ... })\` para que Martin pueda ver la discusión grupal en tiempo real:`,
+    `1. Llama primero a \`company_get_overview({ company: "${companySlug}" })\` y \`company_culture_get({ company: "${companySlug}" })\`.`,
+    `2. **Ronda 1:** los especialistas relevantes exponen cifras verificadas y propuesta inicial en \`debate_post\`.`,
+    `3. **Ronda 2 (OBLIGATORIA · Bar Raiser Cross-Family):** llama \`agent_build_delegation_brief({ company: "${companySlug}", agent: "bar-raiser", debateId: "${debate.id}" })\` y delega al \`bar-raiser\` en \`claudeAgent/claude-opus-5-5\` (\`effort: "high"\`) con \`delegate_task\` para que audite la matemática inversa, rete vacas sagradas, exija qué apagar/reemplazar con Kill Criteria 48-72h y publique su crítica en \`debate_post\` (\`agent_slug: "bar-raiser"\`, ronda 2).`,
+    `4. **Ronda 3:** especialistas responden con evidencia dura y contra-propuesta.`,
+    `5. **Ronda 4 (Disagree & Commit):** cierra con \`debate_conclude({ debate_id: "${debate.id}", save_to_memory: true, ... })\` y entrega a Martin un resumen corto + bloque binario \`DECISIONES OK/NO PARA MARTIN\`.`,
+  ].join("\n");
 }
 
 export function workspaceFolderLabel(workspacePath: string): string {
