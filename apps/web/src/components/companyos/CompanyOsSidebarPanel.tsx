@@ -13,6 +13,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronsUpDownIcon,
+  CrownIcon,
   LayoutDashboardIcon,
   PinIcon,
   PlusIcon,
@@ -415,33 +416,50 @@ export function CompanyOsSidebarPanel({
           ) : null}
         </div>
 
-        {/* 2. Chat Principal Pinned + Panel de Empresa */}
+        {/* 2. Chat Principal Pinned + Sala de Debate + Panel de Empresa */}
         {effectiveCompanySlug ? (
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <button
               type="button"
               onClick={() => void openOrCreateMainChat()}
               className={cn(
-                "flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs transition-colors",
-                isMainChatActive
-                  ? "border-foreground/20 bg-accent font-medium text-foreground"
-                  : "border-border/60 bg-background/40 text-foreground/90 hover:bg-accent/70",
+                "flex w-full items-center gap-2 rounded-lg border border-l-2 px-2 py-2 text-left transition-colors",
+                mainThread
+                  ? isMainChatActive
+                    ? "border-warning/70 border-l-warning bg-warning-surface/40 text-foreground ring-1 ring-warning/30"
+                    : "border-warning/35 border-l-warning bg-warning-surface/20 text-foreground hover:border-warning/60 hover:bg-warning-surface/35"
+                  : "border-dashed border-warning/40 border-l-warning bg-warning-surface/10 text-foreground/90 hover:bg-warning-surface/20",
               )}
             >
-              <PinIcon
+              <span
                 className={cn(
-                  "size-3.5 shrink-0",
-                  isMainChatRunning ? "text-success" : "text-muted-foreground",
+                  "relative flex size-6 shrink-0 items-center justify-center rounded-md",
+                  mainThread
+                    ? "bg-warning-surface text-warning-foreground ring-1 ring-warning/40"
+                    : "bg-background/70 text-warning",
                 )}
-              />
-              <span className="min-w-0 flex-1 truncate">
-                {mainThread ? mainThread.title : "Chat principal"}
+              >
+                <CrownIcon className="size-3.5" />
+                {isMainChatRunning ? (
+                  <span className="absolute -top-0.5 -right-0.5 size-2 animate-pulse rounded-full bg-success ring-2 ring-sidebar" />
+                ) : null}
               </span>
-              {isMainChatRunning ? (
-                <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-success" />
-              ) : !mainThread ? (
-                <span className="shrink-0 text-3xs text-muted-foreground">Crear</span>
-              ) : null}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="rounded bg-warning-surface px-1 py-0.25 text-3xs font-semibold uppercase tracking-wide text-warning-foreground">
+                    Principal
+                  </span>
+                  {isMainChatRunning ? (
+                    <span className="text-3xs font-medium text-success">En vivo</span>
+                  ) : !mainThread ? (
+                    <span className="text-3xs text-muted-foreground">Crear</span>
+                  ) : null}
+                </div>
+                <div className="mt-0.5 truncate text-xs font-semibold text-foreground">
+                  {mainThread ? mainThread.title : "Chat principal CEO"}
+                </div>
+              </div>
+              <PinIcon className="size-3 shrink-0 text-warning/80" />
             </button>
 
             <button
