@@ -6,6 +6,7 @@ export interface CompanyOsRouteSearch {
   company?: string | undefined;
   tab?: string | undefined;
   bot?: string | undefined;
+  debate?: string | undefined;
   action?: string | undefined;
 }
 
@@ -18,6 +19,7 @@ export const Route = createFileRoute("/_chat/companyos")({
     company: readOptionalString(search.company),
     tab: readOptionalString(search.tab),
     bot: readOptionalString(search.bot),
+    debate: readOptionalString(search.debate),
     action: readOptionalString(search.action),
   }),
   component: CompanyOsRouteComponent,
@@ -30,6 +32,7 @@ function CompanyOsRouteComponent() {
       initialCompany={search.company}
       initialTab={search.tab}
       initialBot={search.bot}
+      initialDebate={search.debate}
       initialAction={search.action}
     />
   );

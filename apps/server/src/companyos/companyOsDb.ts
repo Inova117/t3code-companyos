@@ -1016,6 +1016,36 @@ export function getPortfolio() {
           )
           .get(c.id) as { cnt: number }
       ).cnt;
+      const openDebates = db
+        .prepare(
+          `SELECT id, topic, current_round AS currentRound, max_rounds AS maxRounds
+           FROM debates WHERE company_id = ? AND status = 'open'
+           ORDER BY created_at DESC LIMIT 5`,
+        )
+        .all(c.id) as Array<{
+        id: string;
+        topic: string;
+        currentRound: number;
+        maxRounds: number;
+      }>;
+      const latestDebate =
+        (db
+          .prepare(
+            `SELECT id, topic, status, current_round AS currentRound, max_rounds AS maxRounds,
+                    COALESCE(closed_at, created_at) AS updatedAt
+             FROM debates WHERE company_id = ?
+             ORDER BY created_at DESC LIMIT 1`,
+          )
+          .get(c.id) as
+          | {
+              id: string;
+              topic: string;
+              status: string;
+              currentRound: number;
+              maxRounds: number;
+              updatedAt: string;
+            }
+          | undefined) ?? null;
       const health = computeHealth(db, c);
       return {
         company: c,
@@ -1028,6 +1058,8 @@ export function getPortfolio() {
           doneTasks: taskAgg.done_cnt ?? 0,
           pendingApprovals: approvalsCnt,
         },
+        activeDebates: openDebates,
+        latestDebate,
         connectors: getConnectorStatuses(c.slug),
       };
     });

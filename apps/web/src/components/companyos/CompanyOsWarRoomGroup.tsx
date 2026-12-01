@@ -43,16 +43,23 @@ function formatShortTime(iso: string): string {
 
 export function CompanyOsWarRoomGroup({
   overview,
+  initialDebateId,
   onRefresh,
   onLaunchLiveDebate,
 }: {
   overview: CompanyOsOverview;
+  initialDebateId?: string | undefined;
   onRefresh: () => Promise<void>;
   onLaunchLiveDebate?: (debate: CompanyOsDebate) => Promise<void>;
 }) {
-  const defaultSelection: GroupRoomSelection = overview.debates[0]
-    ? { kind: "debate", debateId: overview.debates[0].id }
-    : { kind: "channel", channel: overview.channels[0]?.channel ?? "war-room" };
+  const matchedInitial = initialDebateId
+    ? overview.debates.find((d) => d.id === initialDebateId)
+    : undefined;
+  const defaultSelection: GroupRoomSelection = matchedInitial
+    ? { kind: "debate", debateId: matchedInitial.id }
+    : overview.debates[0]
+      ? { kind: "debate", debateId: overview.debates[0].id }
+      : { kind: "channel", channel: overview.channels[0]?.channel ?? "war-room" };
 
   const [selection, setSelection] = useState<GroupRoomSelection>(defaultSelection);
   const [showNewDebate, setShowNewDebate] = useState(false);

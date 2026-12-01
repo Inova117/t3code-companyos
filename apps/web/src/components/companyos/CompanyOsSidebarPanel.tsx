@@ -10,6 +10,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import {
   BotIcon,
   Building2Icon,
+  CheckCircle2Icon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronsUpDownIcon,
@@ -25,6 +26,7 @@ import {
 
 import type { NewThreadHandler } from "../../hooks/useHandleNewThread";
 import { cn } from "../../lib/utils";
+import { hasUnseenCompletion, resolveSidebarRowStatus } from "../Sidebar.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarContent } from "../ui/sidebar";
 import { companyOsApi, type CompanyOsOverview, type CompanyOsPortfolio } from "./companyOsApi";
@@ -44,6 +46,73 @@ function healthDotClass(status: "healthy" | "degraded" | "critical") {
   if (status === "healthy") return "bg-success";
   if (status === "degraded") return "bg-warning";
   return "bg-error";
+}
+
+type ThreadActivityKind = "working" | "attention" | "error" | "done" | "idle";
+
+function resolveThreadActivity(thread: EnvironmentThreadShell | null): {
+  kind: ThreadActivityKind;
+  label: string;
+} {
+  if (!thread) return { kind: "idle", label: "Sin iniciar" };
+  const rowStatus = resolveSidebarRowStatus(thread);
+  if (rowStatus === "approval" || rowStatus === "input" || rowStatus === "request") {
+    return { kind: "attention", label: "Requiere OK" };
+  }
+  if (rowStatus === "working" || rowStatus === "preparing") {
+    return { kind: "working", label: "Working" };
+  }
+  if (rowStatus === "failed" || rowStatus === "limited") {
+    return { kind: "error", label: "Error" };
+  }
+  if (hasUnseenCompletion(thread)) {
+    return { kind: "done", label: "Done" };
+  }
+  return { kind: "idle", label: "En espera" };
+}
+
+function ThreadActivityPill({
+  activity,
+  showIdle = false,
+}: {
+  activity: { kind: ThreadActivityKind; label: string };
+  showIdle?: boolean;
+}) {
+  if (activity.kind === "working") {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded bg-info/15 px-1.5 py-0.25 text-3xs font-medium text-info">
+        <span className="size-1.5 animate-pulse rounded-full bg-info" />
+        Working
+      </span>
+    );
+  }
+  if (activity.kind === "attention") {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded bg-warning-surface px-1.5 py-0.25 text-3xs font-medium text-warning-foreground">
+        <span className="size-1.5 animate-pulse rounded-full bg-warning" />
+        OK
+      </span>
+    );
+  }
+  if (activity.kind === "error") {
+    return (
+      <span className="inline-flex shrink-0 items-center rounded bg-error-surface px-1.5 py-0.25 text-3xs font-medium text-error-foreground">
+        Error
+      </span>
+    );
+  }
+  if (activity.kind === "done") {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-success/15 px-1.5 py-0.25 text-3xs font-medium text-success">
+        <CheckCircle2Icon className="size-2.5" />
+        Done
+      </span>
+    );
+  }
+  if (showIdle) {
+    return <span className="shrink-0 text-3xs text-muted-foreground">{activity.label}</span>;
+  }
+  return null;
 }
 
 function readStoredCompanySlug(): string | null {
@@ -87,6 +156,7 @@ export function CompanyOsSidebarPanel({
   const urlCompany = searchParams.get("company");
   const urlBot = searchParams.get("bot");
   const urlTab = searchParams.get("tab");
+  const urlDebate = searchParams.get("debate");
   const isOnStudio = location.pathname === "/companyos";
 
   const companies = portfolio?.companies ?? [];
@@ -134,9 +204,13 @@ export function CompanyOsSidebarPanel({
       void loadOverview();
     };
     window.addEventListener(COMPANYOS_UPDATED_EVENT, onUpdated);
+    const timer = window.setInterval(() => {
+      void loadOverview();
+    }, 8_000);
     return () => {
       cancelled = true;
       window.removeEventListener(COMPANYOS_UPDATED_EVENT, onUpdated);
+      window.clearInterval(timer);
     };
   }, [effectiveCompanySlug]);
 
@@ -159,6 +233,7 @@ export function CompanyOsSidebarPanel({
     company?: string | undefined;
     tab?: string | undefined;
     bot?: string | undefined;
+    debate?: string | undefined;
     action?: string | undefined;
   }) => {
     onCloseMobile();
@@ -170,6 +245,7 @@ export function CompanyOsSidebarPanel({
         ...(targetCompany ? { company: targetCompany } : {}),
         ...(opts?.tab ? { tab: opts.tab } : {}),
         ...(opts?.bot ? { bot: opts.bot } : {}),
+        ...(opts?.debate ? { debate: opts.debate } : {}),
         ...(opts?.action ? { action: opts.action } : {}),
       },
     });
@@ -321,11 +397,67 @@ export function CompanyOsSidebarPanel({
   };
 
   const pendingApprovalsCount = activeOverview?.pendingApprovals.length ?? 0;
-  const openDebatesCount = activeOverview?.debates.filter((d) => d.status === "open").length ?? 0;
+  const recentDebates = activeOverview?.debates.slice(0, 3) ?? [];
+  const activeOpenDebate = activeOverview?.debates.find((d) => d.status === "open") ?? null;
+  const latestFinishedDebate =
+    !activeOpenDebate && activeOverview?.debates[0] ? activeOverview.debates[0] : null;
   const isMainChatActive =
     mainThread !== null && activeThreadKey === `${mainThread.environmentId}:${mainThread.id}`;
-  const isMainChatRunning =
-    mainThread?.runtime?.status === "running" || mainThread?.runtime?.status === "starting";
+  const mainThreadActivity = resolveThreadActivity(mainThread);
+  const isMainChatRunning = mainThreadActivity.kind === "working";
+
+  // Live per-company status for the company switcher dropdown
+  const companyProjectKeysBySlug = new Map<string, Set<string>>();
+  for (const m of projectMatches) {
+    if (!m.companySlug || m.companySlug === "__hq__") continue;
+    const set = companyProjectKeysBySlug.get(m.companySlug) ?? new Set<string>();
+    set.add(`${m.project.environmentId}:${m.project.id}`);
+    companyProjectKeysBySlug.set(m.companySlug, set);
+  }
+  const getCompanyLiveBadge = (item: CompanyOsPortfolio["companies"][number]) => {
+    const projKeys = companyProjectKeysBySlug.get(item.company.slug);
+    const coThreads = projKeys
+      ? threads.filter(
+          (t) => !t.archivedAt && !t.deletedAt && projKeys.has(`${t.environmentId}:${t.projectId}`),
+        )
+      : [];
+    const hasWorking = coThreads.some((t) => resolveThreadActivity(t).kind === "working");
+    const hasAttention = coThreads.some((t) => resolveThreadActivity(t).kind === "attention");
+    const hasDone = coThreads.some((t) => resolveThreadActivity(t).kind === "done");
+    const openDebate = item.activeDebates?.[0] ?? null;
+
+    if (hasWorking) {
+      return {
+        label: "Working",
+        cls: "bg-info/15 text-info",
+        pulse: "bg-info",
+      };
+    }
+    if (openDebate) {
+      return {
+        label: `Debate R${openDebate.currentRound}/${openDebate.maxRounds}`,
+        cls: "bg-warning-surface text-warning-foreground",
+        pulse: "bg-warning",
+      };
+    }
+    if (hasAttention || item.counts.pendingApprovals > 0) {
+      return {
+        label:
+          item.counts.pendingApprovals > 0 ? `OK (${item.counts.pendingApprovals})` : "Requiere OK",
+        cls: "bg-warning-surface text-warning-foreground",
+        pulse: "bg-warning",
+      };
+    }
+    if (hasDone) {
+      return {
+        label: "Done",
+        cls: "bg-success/15 text-success",
+        pulse: null,
+      };
+    }
+    return null;
+  };
+  const activeCompanyLiveBadge = activeCompanyItem ? getCompanyLiveBadge(activeCompanyItem) : null;
 
   return (
     <SidebarContent className="min-h-full">
@@ -347,7 +479,24 @@ export function CompanyOsSidebarPanel({
               <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
                 {activeCompanyItem.company.name}
               </span>
-              {companies.length > 1 ? (
+              {activeCompanyLiveBadge ? (
+                <span
+                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.25 text-3xs font-medium",
+                    activeCompanyLiveBadge.cls,
+                  )}
+                >
+                  {activeCompanyLiveBadge.pulse ? (
+                    <span
+                      className={cn(
+                        "size-1.5 animate-pulse rounded-full",
+                        activeCompanyLiveBadge.pulse,
+                      )}
+                    />
+                  ) : null}
+                  {activeCompanyLiveBadge.label}
+                </span>
+              ) : companies.length > 1 ? (
                 <span className="rounded bg-accent px-1 text-3xs text-muted-foreground">
                   {companies.length}
                 </span>
@@ -369,6 +518,7 @@ export function CompanyOsSidebarPanel({
             <div className="mt-1 space-y-0.5 rounded-lg border border-border bg-popover p-1 shadow-md">
               {companies.map((item) => {
                 const selected = item.company.slug === effectiveCompanySlug;
+                const badge = getCompanyLiveBadge(item);
                 return (
                   <button
                     key={item.company.id}
@@ -395,11 +545,23 @@ export function CompanyOsSidebarPanel({
                         </div>
                       ) : null}
                     </div>
-                    {item.counts.pendingApprovals > 0 ? (
-                      <span className="rounded-full bg-warning-surface px-1.5 text-3xs text-warning-foreground">
-                        {item.counts.pendingApprovals}
+                    {badge ? (
+                      <span
+                        className={cn(
+                          "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.25 text-3xs font-medium",
+                          badge.cls,
+                        )}
+                      >
+                        {badge.pulse ? (
+                          <span
+                            className={cn("size-1.5 animate-pulse rounded-full", badge.pulse)}
+                          />
+                        ) : null}
+                        {badge.label}
                       </span>
-                    ) : null}
+                    ) : (
+                      <span className="shrink-0 text-3xs text-muted-foreground/70">En espera</span>
+                    )}
                   </button>
                 );
               })}
@@ -449,11 +611,11 @@ export function CompanyOsSidebarPanel({
                   <span className="rounded bg-warning-surface px-1 py-0.25 text-3xs font-semibold uppercase tracking-wide text-warning-foreground">
                     Principal
                   </span>
-                  {isMainChatRunning ? (
-                    <span className="text-3xs font-medium text-success">En vivo</span>
-                  ) : !mainThread ? (
+                  {mainThread ? (
+                    <ThreadActivityPill activity={mainThreadActivity} showIdle />
+                  ) : (
                     <span className="text-3xs text-muted-foreground">Crear</span>
-                  ) : null}
+                  )}
                 </div>
                 <div className="mt-0.5 truncate text-xs font-semibold text-foreground">
                   {mainThread ? mainThread.title : "Chat principal CEO"}
@@ -462,28 +624,88 @@ export function CompanyOsSidebarPanel({
               <PinIcon className="size-3 shrink-0 text-warning/80" />
             </button>
 
-            <button
-              type="button"
-              onClick={() => openStudio({ tab: "warroom" })}
-              className={cn(
-                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
-                isOnStudio && urlTab === "warroom"
-                  ? "bg-accent font-medium text-foreground"
-                  : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-              )}
-            >
-              <SwordsIcon className="size-3.5 shrink-0" />
-              <span className="min-w-0 flex-1 truncate">Sala de Debate (Grupo)</span>
-              {openDebatesCount > 0 ? (
-                <span className="rounded-full bg-warning-surface px-1.5 text-3xs font-medium text-warning-foreground">
-                  {openDebatesCount}
-                </span>
-              ) : activeOverview && activeOverview.debates.length > 0 ? (
-                <span className="text-3xs text-muted-foreground">
-                  {activeOverview.debates.length}
-                </span>
+            <div className="space-y-1 rounded-md border border-border/50 bg-background/30 p-1">
+              <button
+                type="button"
+                onClick={() => openStudio({ tab: "warroom" })}
+                className={cn(
+                  "flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs transition-colors",
+                  isOnStudio && urlTab === "warroom" && !urlDebate
+                    ? "bg-accent font-medium text-foreground"
+                    : "text-foreground/90 hover:bg-accent/60 hover:text-foreground",
+                )}
+              >
+                <SwordsIcon
+                  className={cn(
+                    "size-3.5 shrink-0",
+                    activeOpenDebate ? "text-warning" : "text-muted-foreground",
+                  )}
+                />
+                <span className="min-w-0 flex-1 truncate font-medium">War-Rooms</span>
+                {activeOpenDebate ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warning-surface px-1.5 py-0.25 text-3xs font-medium text-warning-foreground">
+                    <span className="size-1.5 animate-pulse rounded-full bg-warning" />
+                    Debatiendo R{activeOpenDebate.current_round}/{activeOpenDebate.max_rounds}
+                  </span>
+                ) : latestFinishedDebate ? (
+                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-success/15 px-1.5 py-0.25 text-3xs font-medium text-success">
+                    <CheckCircle2Icon className="size-2.5" />
+                    Done {latestFinishedDebate.current_round}/{latestFinishedDebate.max_rounds}
+                  </span>
+                ) : (
+                  <span className="shrink-0 text-3xs text-muted-foreground">Sin debates</span>
+                )}
+              </button>
+
+              {recentDebates.length > 0 ? (
+                <div className="space-y-0.5 pl-1">
+                  {recentDebates.map((d) => {
+                    const isSelectedDebate =
+                      isOnStudio && urlTab === "warroom" && urlDebate === d.id;
+                    const isOpen = d.status === "open";
+                    const isEscalated = d.status === "escalated_ceo";
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => openStudio({ tab: "warroom", debate: d.id })}
+                        className={cn(
+                          "flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-2xs transition-colors",
+                          isSelectedDebate
+                            ? "bg-accent font-medium text-foreground"
+                            : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                        )}
+                      >
+                        {isOpen ? (
+                          <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-warning" />
+                        ) : isEscalated ? (
+                          <span className="size-1.5 shrink-0 rounded-full bg-error" />
+                        ) : (
+                          <CheckCircle2Icon className="size-2.5 shrink-0 text-success" />
+                        )}
+                        <span className="min-w-0 flex-1 truncate">{d.topic}</span>
+                        <span
+                          className={cn(
+                            "shrink-0 rounded px-1 text-3xs font-medium",
+                            isOpen
+                              ? "bg-warning-surface text-warning-foreground"
+                              : isEscalated
+                                ? "bg-error-surface text-error-foreground"
+                                : "bg-success/15 text-success",
+                          )}
+                        >
+                          {isOpen
+                            ? `R${d.current_round}/${d.max_rounds}`
+                            : isEscalated
+                              ? "CEO"
+                              : "Done"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               ) : null}
-            </button>
+            </div>
 
             <button
               type="button"
@@ -539,6 +761,14 @@ export function CompanyOsSidebarPanel({
               {(activeOverview?.agents ?? []).map((bot) => {
                 const sc = bot.scorecard;
                 const botThreads = threadsByBotSlug.get(bot.slug) ?? [];
+                const botActivity =
+                  botThreads
+                    .map((t) => resolveThreadActivity(t))
+                    .find((a) => a.kind === "working" || a.kind === "attention") ??
+                  botThreads
+                    .map((t) => resolveThreadActivity(t))
+                    .find((a) => a.kind === "error" || a.kind === "done") ??
+                  null;
                 const isExpanded = !collapsedBots[bot.slug] && botThreads.length > 0;
                 const isSelectedBot = isOnStudio && urlBot === bot.slug;
                 const statusDot =
@@ -582,7 +812,12 @@ export function CompanyOsSidebarPanel({
                           />
                         </span>
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs font-medium">{bot.name}</div>
+                          <div className="flex items-center gap-1">
+                            <span className="min-w-0 flex-1 truncate text-xs font-medium">
+                              {bot.name}
+                            </span>
+                            {botActivity ? <ThreadActivityPill activity={botActivity} /> : null}
+                          </div>
                           <div className="flex items-center gap-1 text-3xs text-muted-foreground">
                             <span className="truncate">{formatShortModelLabel(bot.model)}</span>
                             {botThreads.length > 0 ? (
@@ -625,9 +860,7 @@ export function CompanyOsSidebarPanel({
                         {botThreads.slice(0, 8).map((thread) => {
                           const key = `${thread.environmentId}:${thread.id}`;
                           const isActive = activeThreadKey === key;
-                          const isRunning =
-                            thread.runtime?.status === "running" ||
-                            thread.runtime?.status === "starting";
+                          const activity = resolveThreadActivity(thread);
                           return (
                             <div
                               key={key}
@@ -646,10 +879,8 @@ export function CompanyOsSidebarPanel({
                                 }}
                                 className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs"
                               >
-                                {isRunning ? (
-                                  <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-success" />
-                                ) : null}
                                 <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+                                <ThreadActivityPill activity={activity} />
                               </button>
                               <SharedTooltipTrigger
                                 label="Fijar como chat principal"
@@ -731,6 +962,7 @@ export function CompanyOsSidebarPanel({
                 {unassignedCompanyThreads.slice(0, 25).map((thread) => {
                   const key = `${thread.environmentId}:${thread.id}`;
                   const isActive = activeThreadKey === key;
+                  const activity = resolveThreadActivity(thread);
                   return (
                     <div
                       key={key}
@@ -747,9 +979,10 @@ export function CompanyOsSidebarPanel({
                           onCloseMobile();
                           onSelectThread(scopeThreadRef(thread.environmentId, thread.id));
                         }}
-                        className="min-w-0 flex-1 truncate text-left text-xs"
+                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs"
                       >
-                        {thread.title}
+                        <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+                        <ThreadActivityPill activity={activity} />
                       </button>
                       <SharedTooltipTrigger
                         label="Fijar como chat principal"

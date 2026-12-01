@@ -26,6 +26,20 @@ export interface CompanyOsPortfolioItem {
     doneTasks: number;
     pendingApprovals: number;
   };
+  activeDebates?: Array<{
+    id: string;
+    topic: string;
+    currentRound: number;
+    maxRounds: number;
+  }>;
+  latestDebate?: {
+    id: string;
+    topic: string;
+    status: string;
+    currentRound: number;
+    maxRounds: number;
+    updatedAt: string;
+  } | null;
   connectors: Record<string, { configured: boolean }>;
 }
 

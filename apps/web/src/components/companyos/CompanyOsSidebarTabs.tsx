@@ -29,7 +29,7 @@ export function useCompanyOsPortfolioSummary() {
     window.addEventListener(COMPANYOS_UPDATED_EVENT, onUpdated);
     const timer = window.setInterval(() => {
       void load();
-    }, 60_000);
+    }, 15_000);
     return () => {
       cancelled = true;
       window.removeEventListener(COMPANYOS_UPDATED_EVENT, onUpdated);
@@ -63,11 +63,13 @@ export function CompanyOsSidebarTabs({
   onSelectTab,
   botAlertCount,
   botCount,
+  botsLiveState = "idle",
 }: {
   activeTab: SidebarModeTab;
   onSelectTab: (tab: SidebarModeTab) => void;
   botAlertCount: number;
   botCount: number;
+  botsLiveState?: "working" | "debating" | "done" | "idle";
 }) {
   return (
     <div className="shrink-0 px-2 pb-1.5">
@@ -104,9 +106,28 @@ export function CompanyOsSidebarTabs({
               : "text-muted-foreground hover:text-foreground",
           )}
         >
-          <BotIcon className="size-3.5 shrink-0" />
+          <span className="relative flex items-center">
+            <BotIcon className="size-3.5 shrink-0" />
+            {botsLiveState === "working" ? (
+              <span className="absolute -top-0.5 -right-1 size-1.5 animate-pulse rounded-full bg-info" />
+            ) : botsLiveState === "debating" ? (
+              <span className="absolute -top-0.5 -right-1 size-1.5 animate-pulse rounded-full bg-warning" />
+            ) : botsLiveState === "done" ? (
+              <span className="absolute -top-0.5 -right-1 size-1.5 rounded-full bg-success" />
+            ) : null}
+          </span>
           <span>Bots</span>
-          {botAlertCount > 0 ? (
+          {botsLiveState === "working" ? (
+            <span className="rounded bg-info/15 px-1 text-3xs font-medium text-info">Working</span>
+          ) : botsLiveState === "debating" ? (
+            <span className="rounded bg-warning-surface px-1 text-3xs font-medium text-warning-foreground">
+              Debate
+            </span>
+          ) : botsLiveState === "done" ? (
+            <span className="rounded bg-success/15 px-1 text-3xs font-medium text-success">
+              Done
+            </span>
+          ) : botAlertCount > 0 ? (
             <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-warning-surface px-1 text-3xs font-semibold text-warning-foreground">
               {botAlertCount}
             </span>

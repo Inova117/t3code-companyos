@@ -215,6 +215,8 @@ import {
   sidebarListItemId,
   sidebarThreadKeyAtY,
   sortInboxThreadsByReturn,
+  hasUnseenCompletion,
+  resolveSidebarRowStatus,
   sortPinnedThreadsForSidebar,
   sortThreadsForSidebar,
   sortWorkingThreadsBySend,
@@ -1217,6 +1219,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : lookupProjectScopeItems.filter((item) => !companyOsProjectGroupKeys.has(item.value));
   const companyOsBoundThreadIdSet = new Set(companyOsBoundThreadIds);
   const threads = useQuietThreadShells();
+  const companyOsThreads =
+    companyOsProjectKeys.size === 0 && companyOsBoundThreadIdSet.size === 0
+      ? []
+      : threads.filter(
+          (thread) =>
+            !thread.archivedAt &&
+            !thread.deletedAt &&
+            shouldHideThreadFromChatsTab(thread, companyOsProjectKeys, companyOsBoundThreadIdSet),
+        );
+  const hasAnyOpenCompanyDebate = (companyOsPortfolio?.companies ?? []).some(
+    (item) => (item.activeDebates?.length ?? 0) > 0,
+  );
+  const companyOsLiveState: "working" | "debating" | "done" | "idle" = companyOsThreads.some(
+    (thread) => {
+      const st = resolveSidebarRowStatus(thread);
+      return st === "working" || st === "preparing";
+    },
+  )
+    ? "working"
+    : hasAnyOpenCompanyDebate
+      ? "debating"
+      : companyOsThreads.some((thread) => hasUnseenCompletion(thread))
+        ? "done"
+        : "idle";
   const nonCompanyOsThreads =
     companyOsProjectKeys.size === 0 && companyOsBoundThreadIdSet.size === 0
       ? threads
@@ -3261,6 +3287,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           onSelectTab={handleSelectSidebarModeTab}
           botAlertCount={companyOsAlertCount}
           botCount={companyOsBotCount}
+          botsLiveState={companyOsLiveState}
         />
         <CompanyOsSidebarPanel
           portfolio={companyOsPortfolio}

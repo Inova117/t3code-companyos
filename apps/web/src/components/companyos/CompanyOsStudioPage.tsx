@@ -85,12 +85,14 @@ export function CompanyOsStudioPage({
   initialCompany,
   initialTab,
   initialBot,
+  initialDebate,
   initialAction,
 }: {
   embedded?: boolean;
   initialCompany?: string | undefined;
   initialTab?: string | undefined;
   initialBot?: string | undefined;
+  initialDebate?: string | undefined;
   initialAction?: string | undefined;
 }) {
   const [portfolio, setPortfolio] = useState<CompanyOsPortfolio | null>(null);
@@ -1096,8 +1098,9 @@ export function CompanyOsStudioPage({
               {/* WAR-ROOM & GROUP CHANNELS TAB */}
               {activeTab === "warroom" ? (
                 <CompanyOsWarRoomGroup
-                  key={overview.company.slug}
+                  key={`${overview.company.slug}:${initialDebate ?? ""}`}
                   overview={overview}
+                  initialDebateId={initialDebate}
                   onRefresh={async () => {
                     if (selectedCompany) {
                       await refreshCompanyData(selectedCompany, null);
